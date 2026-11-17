@@ -44,6 +44,21 @@ export const extractNotificationFacts=(n:StaffNotification):Record<string,unknow
       const value=money(match[1]);
       if(value!==undefined)facts[match[2]==='cash'?'cashOfferXaf':'voucherOfferXaf']=value;
     }
+  }else if(n.event_type==='troc_offer_revised'){
+    // tradeInRecalc.customerContactTask: the customer fragment is never read, only the offer and the voucher.
+    const offer=parts.find(s=>s.startsWith('Offre corrigée : '))??'';
+    const refused=offer.match(/^Offre corrigée : refusée \((.+)\)$/);
+    const reason=label(refused?.[1],80);
+    if(reason)facts.outcomeReason=reason;
+    for(const match of (refused?'':offer).matchAll(/(\d[\d\s  ]*) FCFA (cash|bon d'achat)/g)){
+      const value=money(match[1]);
+      if(value!==undefined)facts[match[2]==='cash'?'cashOfferXaf':'voucherOfferXaf']=value;
+    }
+    const voucher=parts.find(s=>s.startsWith('Joindre le bon '))?.match(/^Joindre le bon ([A-Za-z0-9_-]{1,40})(?:.*valable jusqu'au (\d{2}\/\d{2}\/\d{4}))?/);
+    if(voucher){
+      facts.voucherReference=voucher[1];
+      if(voucher[2])facts.expiresAtText=voucher[2];
+    }
   }else if(n.event_type==='order_created'){
     const totalMatch=parts[0]?.match(/^([\d\s.,]+)\s*FCFA$/i);
     if(totalMatch){

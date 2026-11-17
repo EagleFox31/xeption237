@@ -46,7 +46,7 @@ describe('customerContactTask', () => {
   it('crée la tâche staff quand l’offre vue par le client change', () => {
     const task = customerContactTask(row, fixed);
     expect(task).toMatchObject({
-      event_type: 'troc_submitted', link_to_tab: 'troc', link_to_id: 'TRC-1792843872',
+      event_type: 'troc_offer_revised', link_to_tab: 'troc', link_to_id: 'TRC-1792843872',
       dedup_key: 'troc.contact-client.TRC-1792843872.305000',
     });
     expect(task?.message).toContain('Client Test (690000000)');

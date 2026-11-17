@@ -52,6 +52,9 @@ const formatDateFr = (iso: unknown): string | null => {
  * dedup_key porte la nouvelle valeur : un retry ne duplique rien, un nouveau recalcul différent
  * crée une nouvelle tâche. Renvoie null si l'offre visible n'a pas bougé ou sans téléphone client.
  */
+/** Own event type: a revised offer is not a new trade-in request (WhatsApp rendered it as one). */
+export const TROC_OFFER_REVISED_EVENT = 'troc_offer_revised';
+
 export const customerContactTask = (
   row: Record<string, unknown>,
   patch: Record<string, unknown>,
@@ -78,7 +81,7 @@ export const customerContactTask = (
     fields.push(`Joindre le bon ${ref} (bouton Télécharger dans le dossier)${expires ? `, valable jusqu'au ${expires}` : ''}`);
   }
   return {
-    event_type: 'troc_submitted',
+    event_type: TROC_OFFER_REVISED_EVENT,
     title: 'À faire — prévenir le client (offre corrigée)',
     message: fields.join(FIELD_SEPARATOR),
     link_to_tab: 'troc',

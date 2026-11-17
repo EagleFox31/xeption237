@@ -90,6 +90,7 @@ Garanties :
 |---|---|---|---|---|
 | `order_created` | Trigger DB `trg_notify_order_created` sur `orders` | tous staff | in-app + Telegram + WhatsApp | ✅ Livré |
 | `troc_submitted` | Trigger DB sur `trade_in_requests` (`pending`) | tous staff | in-app + Telegram + WhatsApp | ✅ Livré |
+| `troc_offer_revised` | Recalcul staff (`save-trade-in` `recalculate`) quand l'offre vue par le client change | tous staff | in-app + Telegram + WhatsApp (`barter.offer_revised`, ADR-006) | ✅ Livré 2026-11-17 |
 | `troc_completed` | Trigger DB sur `trade_in_requests` (`completed`) | tous staff | in-app + Telegram | ✅ MVP |
 | `troc_refused` | Trigger DB sur `trade_in_requests` (`refused`) | tous staff | in-app + Telegram | ✅ MVP |
 | `pos_sale` | RPC `telegram_staff_complete_sale` (vente comptoir du bot Telegram) | tous staff | in-app + groupe Telegram | ✅ |
@@ -122,7 +123,7 @@ Garanties :
   - Sur chaque vente comptoir enregistrée (`actionSaleComplete`), comme le téléphone client y est obligatoire, le bot Telegram propose systématiquement au vendeur un bouton interactif `📲 Envoyer le reçu au client`.
   - Ce bouton ouvre l'application WhatsApp du vendeur avec un message pré-rempli (`wa.me`) contenant le reçu détaillé (tronqué à 1 600 caractères max), sans envoi automatique backend (zéro risque de signalement spam ou de ban de numéro boutique).
 - **Groupe WhatsApp (Urgences commerciales, Stocks critiques & Clôtures)** :
-  - Événements configurés (`WAHA_DEFAULT_EVENT_TYPES = ['order_created', 'order_paid', 'troc_submitted', 'voucher_expiring', 'stock_out', 'stock_low', 'store_cash_report', 'debt_overdue', 'order_delivered', 'order_cancelled', 'order_unreachable', 'order_stale']`).
+  - Événements configurés (`WAHA_DEFAULT_EVENT_TYPES = ['order_created', 'order_paid', 'troc_submitted', 'troc_offer_revised', 'voucher_expiring', 'stock_out', 'stock_low', 'store_cash_report', 'debt_overdue', 'order_delivered', 'order_cancelled', 'order_unreachable', 'order_stale']`).
   - Types volontairement non relayés sur WhatsApp : `WAHA_EXCLUDED_EVENT_TYPES` (`waha.ts`), avec la raison de chacun. Tout type de `DEFAULT_STAFF_EVENT_TYPES` doit être soit aliasé, soit exclu explicitement (test d'alignement dans `tests/waha-notify-channel.test.ts`).
   - ⚠️ Chaque alias de `NOTIFY_EVENT_ALIASES` doit aussi figurer dans `ALLOWED_TYPES` de Trigenys Notify (`src/core/dispatch.ts`), sinon l'envoi est refusé en **HTTP 400** (`notify_http_400` dans `notification_deliveries.last_error`). Garde-fou : test miroir dans `tests/waha-notify-channel.test.ts`.
   - Rappel dettes : uniquement le nom de la boutique, le nombre de dettes de plus de 7 jours et le reste à encaisser (aucun nom client).

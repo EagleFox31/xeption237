@@ -21,6 +21,7 @@ import type { AdminNotification } from '../types';
 /** Types d'événements documentés dans docs/engineering/NOTIFICATIONS.md */
 export type NotificationEventType =
   | 'troc_submitted'
+  | 'troc_offer_revised'
   | 'troc_contacted'
   | 'troc_appointment'
   | 'troc_completed'

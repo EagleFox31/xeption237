@@ -867,3 +867,16 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
   `EXECUTE` à `PUBLIC`, `anon`, `authenticated`. Aucune policy d'écriture ajoutée.
 - **Prévention** : `tests/troc-status-history-definer.test.ts`. Règle : un trigger qui écrit dans une table sans
   policy d'écriture doit être `SECURITY DEFINER` ; le tester avec un compte staff, pas avec `service_role`.
+
+## 2026-11-17 — Tâche « prévenir le client » affichée comme une nouvelle demande de troc sur WhatsApp
+
+- **Symptôme** : après le recalcul du Pixel 7 Pro, le groupe WhatsApp reçoit « Nouvelle demande de troc —
+  Appareil : Google Pixel 7 Pro — Ouvrir le dossier », sans offre corrigée, sans bon ni action à faire.
+- **Cause racine** : `customerContactTask` réutilisait `troc_submitted`. Notify le traduit en `barter.requested`
+  et n'affiche que les faits de cet événement ; le titre et « Offre corrigée » ne sont jamais transmis.
+- **Classification** : contrat d'événement détourné (type réutilisé pour un autre sens). Message trompeur pour le
+  staff, aucune donnée exposée.
+- **Résolution** : type `troc_offer_revised` / `barter.offer_revised` et rendu dédié dans Notify (ADR-006).
+- **Prévention** : test de bout en bout `customerContactTask` → `toNotifyEvent` dans
+  `tests/waha-notify-channel.test.ts`. Règle : un nouvel usage d'une notification = un type à lui ; ne jamais
+  réutiliser un `event_type` existant parce que son canal « marche déjà ».

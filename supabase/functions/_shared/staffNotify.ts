@@ -42,6 +42,7 @@ export type EnvReader = (name: string) => string | undefined;
 /** Événements relayés par défaut (surchargeable par canal, ex. TELEGRAM_EVENT_TYPES). */
 export const DEFAULT_STAFF_EVENT_TYPES = [
   'troc_submitted',
+  'troc_offer_revised',
   'troc_completed',
   'troc_refused',
   'stock_low',
@@ -69,6 +70,7 @@ export const DAILY_DIGEST_EVENT_TYPE = 'daily_digest';
 
 const EVENT_ICONS: Record<string, string> = {
   troc_submitted: '🔄',
+  troc_offer_revised: '📝',
   troc_completed: '✅',
   troc_refused: '⛔',
   stock_low: '📉',

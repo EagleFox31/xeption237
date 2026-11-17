@@ -4,6 +4,7 @@ import {
   NOTIFY_EVENT_ALIASES,withNotificationDates,WAHA_EXCLUDED_EVENT_TYPES
 } from '../supabase/functions/_shared/staffNotifyChannels/waha';
 import {DEFAULT_STAFF_EVENT_TYPES} from '../supabase/functions/_shared/staffNotify';
+import {customerContactTask} from '../supabase/functions/_shared/tradeInRecalc';
 import {formatOrderPhone,orderSnapshotFacts,withOrderSnapshots} from '../supabase/functions/_shared/staffNotifyOrder';
 import {formatTelegramNotification} from '../supabase/functions/_shared/staffNotifyChannels/telegram';
 
@@ -83,6 +84,22 @@ describe('Xeption producer -> Trigenys Notify',()=>{
     expect(trade.facts).toEqual({subject:'Samsung Galaxy S23',condition:'Écran bon, Batterie 90%',
       cashOfferXaf:45000,voucherOfferXaf:55000,target:'iPhone 15',actor:'Jennifer'});
     expect(JSON.stringify(trade)).not.toMatch(/John Doe|237699999999|Client/);
+  });
+  it('sends a revised troc offer as its own type, with offer and voucher but no customer identity',()=>{
+    const message=customerContactTask({id:'r1',voucher_reference:'TRC-1',device_brand:'Google',device_model:'Pixel 7 Pro',
+      customer_name:'Client Test',customer_phone:'690000000',voucher_expires_at:'2026-12-24T12:00:00Z',
+      trade_in_value:310000,trade_in_value_cash:260000,blocker_reason:null},
+      {trade_in_value:125000,trade_in_value_cash:105000,blocker_reason:null})!;
+    const revised=toNotifyEvent({...sample,...message},ctx);
+    expect(revised.type).toBe('barter.offer_revised');
+    expect(revised.priority).toBe('high');
+    expect(revised.facts).toEqual({subject:'Google Pixel 7 Pro',voucherOfferXaf:125000,cashOfferXaf:105000,
+      voucherReference:'TRC-1',expiresAtText:'24/12/2026'});
+    expect(JSON.stringify(revised)).not.toMatch(/Client Test|690000000/);
+    const refusedTask=customerContactTask({id:'r2',voucher_reference:'TRC-2',device_brand:'Apple',device_model:'iPhone 6',
+      customer_name:'Client Test',customer_phone:'690000000',trade_in_value:50000,trade_in_value_cash:40000,blocker_reason:null},
+      {trade_in_value:0,trade_in_value_cash:0,blocker_reason:'too_old'})!;
+    expect(toNotifyEvent({...sample,...refusedTask},ctx).facts).toEqual({subject:'Apple iPhone 6',outcomeReason:'too old'});
   });
   it('extracts marketplace business fields and ignores arbitrary text',()=>{
     const listing=toNotifyEvent({...sample,event_type:'marketplace_listed',
@@ -220,7 +237,9 @@ describe('Xeption producer -> Trigenys Notify',()=>{
       'order.created', 'order.paid', 'barter.voucher_expiring', 'cash_report.closed', 'finance.debt_overdue',
       'order.delivered', 'order.cancelled', 'order.unreachable', 'order.stale',
       // Added by trigenys-notify branch feat/xeption-weekly-digest: deploy the Worker first.
-      'report.weekly_digest'
+      'report.weekly_digest',
+      // Added by trigenys-notify branch feat/barter-offer-revised: deploy the Worker first.
+      'barter.offer_revised'
     ]);
     for (const t of WAHA_DEFAULT_EVENT_TYPES) expect(NOTIFY_ALLOWED_TYPES.has(NOTIFY_EVENT_ALIASES[t])).toBe(true);
     for (const alias of Object.values(NOTIFY_EVENT_ALIASES)) expect(NOTIFY_ALLOWED_TYPES.has(alias)).toBe(true);

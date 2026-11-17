@@ -18,7 +18,7 @@ import {extractNotificationFacts} from '../staffNotifyFacts.ts';
 import {isWeeklyDigest,trimWeeklyDigest,type WeeklyDigestFacts} from '../weeklyDigest.ts';
 
 export const WAHA_DEFAULT_EVENT_TYPES = [
-  'order_created', 'order_paid', 'troc_submitted', 'voucher_expiring', 'stock_out', 'stock_low', 'store_cash_report',
+  'order_created', 'order_paid', 'troc_submitted', 'troc_offer_revised', 'voucher_expiring', 'stock_out', 'stock_low', 'store_cash_report',
   'debt_overdue','order_delivered','order_cancelled','order_unreachable','order_stale','weekly_digest'
 ];
 
@@ -46,6 +46,7 @@ export const NOTIFY_EVENT_ALIASES: Record<string,string> = {
   stock_out:'inventory.stock_out',
   product_missing_image:'catalog.product_missing_image',
   troc_submitted:'barter.requested',
+  troc_offer_revised:'barter.offer_revised',
   voucher_expiring:'barter.voucher_expiring',
   marketplace_listed:'marketplace.listing_created',
   store_cash_report:'cash_report.closed',
@@ -95,7 +96,7 @@ export function toNotifyEvent(n:StaffNotification, _ctx:StaffNotifyContext) {
     version:1,project:'xeption',id:n.notification_id,type,
     occurredAt:new Date(n.created_at).toISOString(),
     priority:n.event_type==='stock_out'||n.event_type==='order_created'?'critical':
-      n.event_type==='stock_low'||n.event_type==='troc_submitted'||n.event_type==='store_cash_report'||n.event_type==='voucher_expiring'||n.event_type==='order_paid'||
+      n.event_type==='stock_low'||n.event_type==='troc_submitted'||n.event_type==='troc_offer_revised'||n.event_type==='store_cash_report'||n.event_type==='voucher_expiring'||n.event_type==='order_paid'||
       n.event_type==='order_stale'||n.event_type==='order_unreachable'?'high':'normal',
     resource:{kind,id:resourceId},
     audience:'staff',

@@ -562,3 +562,10 @@
 
 - SSH du VPS revenu. Message « bon BON-1794932672 revu » envoyé via WAHA (`trigenys-test`, groupe « Xeption app test », mention `23797686684@c.us`) : HTTP 201.
 - Reste : push + PR de `fix/troc-status-history-rls` sur accord ; PR #63 puis #64 à fusionner.
+
+## 2026-11-17 21:10 — Notification « offre troc corrigée » détaillée
+
+- Cause : la tâche « prévenir le client » du recalcul réutilisait `troc_submitted` ; WhatsApp l affichait comme « Nouvelle demande de troc » avec l appareil seul.
+- Correctif : type `troc_offer_revised` / `barter.offer_revised` (ADR-006). Xeption : branche `fix/troc-offer-revised-notification`, commit 8ac20d9. Notify : worktree `trigenys-notify-offer-revised`, branche `feat/barter-offer-revised`, commit 2860e08 (140/140 tests).
+- Rien poussé ni déployé. Ordre : Worker Notify, puis `save-trade-in` et `notify-staff` ; ajouter le type si `WAHA_EVENT_TYPES` / `TELEGRAM_EVENT_TYPES` sont fixés.
+- Reste : bon du Pixel 7 Pro expiré (24/09/2026) ; basePrice market-price-intel 1 090 000 suspect.

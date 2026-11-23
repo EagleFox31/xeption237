@@ -897,3 +897,19 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
   panier. Boutons relibellés « Commander sur demande » (carte, fiche desktop et mobile).
 - **Prévention** : `tests/cart-availability.test.ts`. Règle : un statut affiché au client (« Sur commande »,
   « Disponible ») doit dériver de la même fonction que la garde serveur, jamais d'une condition recopiée.
+
+## 2026-11-23 — Photos du troc refusées sur iPhone (« code webp »)
+
+- **Symptôme** : à l'étape « Prends 4 photos », les 4 photos passent en « Réessayer » avec « votre navigateur n'a pas
+  pu préparer la photo. Essayez avec Chrome. (code webp) ». Le conseil était faux : sur iPhone, Chrome utilise WebKit.
+- **Cause racine** : `services/uploadService.ts` convertit chaque photo avec `canvas.toBlob(..., 'image/webp')`.
+  Safari (et tout navigateur iOS) ne sait pas encoder le WebP : il renvoie du PNG, refusé par notre garde. Trigenys
+  Storage n'accepte que le WebP (autorisation, en-tête, octets magiques).
+- **Classification** : dépendance à une capacité navigateur non universelle, jamais testée sur iOS. Parcours troc
+  bloqué pour tous les clients iPhone.
+- **Résolution** : repli sur l'encodeur WASM `@jsquash/webp` (libwebp de Squoosh), chargé à la demande seulement
+  quand `toBlob` ne renvoie pas de WebP. Le contrat de stockage (WebP seul) ne change pas : aucun redéploiement de
+  la fonction ni du Worker. Message client corrigé (plus de « Essayez avec Chrome »).
+- **Prévention** : `tests/unit/uploadTrocPhotos.test.ts` simule le cas Safari (PNG → WASM → envoi WebP), l'échec du
+  repli et l'absence de conseil « Chrome ». Règle : toute API navigateur de média (encodage, codecs, capture) doit
+  avoir un chemin vérifié pour WebKit iOS avant mise en prod.

@@ -70,6 +70,8 @@ export default defineConfig(({ mode }) => {
     },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-router-dom'],
+      // Le codec charge son .wasm via import.meta.url : le pré-bundling de Vite casserait ce chemin.
+      exclude: ['@jsquash/webp'],
     },
     define: {
       // Polyfill sûr pour process.env (évite les crashs si une lib le lit) — sans injecter de secrets

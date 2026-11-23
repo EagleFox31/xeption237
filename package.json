@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@hcaptcha/react-hcaptcha": "^1.10.1",
+    "@jsquash/webp": "1.5.0",
     "@supabase/supabase-js": "^2.39.7",
     "dotenv": "^17.2.3",
     "exceljs": "^4.4.0",

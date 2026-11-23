@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, wasmEncode } = vi.hoisted(() => ({ invoke: vi.fn(), wasmEncode: vi.fn() }));
 vi.mock('../../services/supabaseClient', () => ({ supabase: { functions: { invoke } } }));
+vi.mock('@jsquash/webp/encode', () => ({ default: wasmEncode }));
 
 import { StorageUploadError, TrocPhotoUploadError, trocUploadErrorMessage, uploadTrocPhotos } from '../../services/uploadService';
 
@@ -28,7 +30,7 @@ describe('uploadTrocPhotos', () => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4000, height: 3000, close: vi.fn() })));
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn(), getImageData: vi.fn(() => ({ width: 1, height: 1 })) } as never);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb: BlobCallback) {
       cb(new Blob([new Uint8Array(10)], { type: 'image/webp' }));
     });
@@ -67,13 +69,33 @@ describe('uploadTrocPhotos', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('cloudinary'))).toBe(false);
   });
 
-  it('signale une conversion WebP impossible sans appeler le serveur', async () => {
+  it('encode en WebP via WASM quand le navigateur renvoie du PNG (Safari iPhone)', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb: BlobCallback) {
       cb(new Blob([new Uint8Array(10)], { type: 'image/png' }));
     });
+    wasmEncode.mockReset().mockResolvedValue(new Uint8Array(8).buffer);
+    invoke.mockResolvedValue({ data: { token: 't', uploadUrl: '/u/1', mediaUrl: '/m/1', origin: 'https://storage.example' }, error: null });
+    fetchMock.mockResolvedValue({ ok: true });
+
+    await expect(uploadTrocPhotos([jpeg('a.jpg')], 'sess')).resolves.toEqual(['https://storage.example/m/1']);
+    expect(wasmEncode).toHaveBeenCalledWith(expect.anything(), { quality: 85 });
+    const [, init] = fetchMock.mock.calls[0];
+    expect((init.body as Blob).type).toBe('image/webp');
+  });
+
+  it('signale une conversion WebP impossible (repli WASM en échec) sans appeler le serveur', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb: BlobCallback) {
+      cb(new Blob([new Uint8Array(10)], { type: 'image/png' }));
+    });
+    wasmEncode.mockReset().mockRejectedValue(new Error('wasm'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     await expect(uploadTrocPhotos([jpeg('a.jpg')], 'sess')).rejects.toThrow(/Photo 1 .*\(code webp\)/);
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('ne conseille pas Chrome (même moteur que Safari sur iPhone)', () => {
+    expect(trocUploadErrorMessage(new StorageUploadError('webp', 'x'), 1)).not.toMatch(/chrome/i);
   });
 
   it('distingue une coupure réseau pendant l\'envoi', async () => {
@@ -92,7 +114,7 @@ describe('uploadTrocPhotos — nouvel essai', () => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4000, height: 3000, close: vi.fn() })));
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn(), getImageData: vi.fn(() => ({ width: 1, height: 1 })) } as never);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb: BlobCallback) {
       cb(new Blob([new Uint8Array(10)], { type: 'image/webp' }));
     });

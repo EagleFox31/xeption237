@@ -4,6 +4,7 @@ import { STORAGE_VARIANT_WIDTHS } from '../utils/mediaOptimization';
 
 const WEBP_QUALITY = 0.85;
 const MAX_SIDE = 2048;
+const PERCENT = 100;
 
 // Photos de troc : 1600 px suffisent à l'expertise et tiennent sous le plafond de 2 Mo.
 const TROC_MAX_SIDE = 1600;
@@ -32,7 +33,8 @@ export class StorageUploadError extends Error {
 const TROC_UPLOAD_MESSAGES: Record<StorageUploadErrorCode, string> = {
   format: "ce format de photo n'est pas pris en charge. Reprenez la photo avec l'appareil photo.",
   decode: "votre navigateur n'a pas pu ouvrir la photo. Reprenez-la ou essayez avec Chrome.",
-  webp: "votre navigateur n'a pas pu préparer la photo. Essayez avec Chrome.",
+  // Pas « essayez avec Chrome » : sur iPhone, Chrome utilise le même moteur que Safari.
+  webp: "votre téléphone n'a pas pu préparer la photo. Mettez votre navigateur à jour ou réessayez depuis un autre appareil.",
   too_large: 'la photo est trop lourde. Reprenez-la de plus près, sans zoom.',
   rate_limited: "trop d'envois en peu de temps. Réessayez dans une heure.",
   authorization: 'le service photo ne répond pas. Réessayez dans quelques minutes.',
@@ -75,12 +77,29 @@ async function renderWebP(image: DecodedImage, scale: number): Promise<Blob> {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new StorageUploadError('webp', 'Conversion image indisponible');
   ctx.drawImage(image.source, 0, 0, canvas.width, canvas.height);
-  const result = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', WEBP_QUALITY));
-  // Libère la mémoire du canvas tout de suite : plusieurs photos de 12 Mpx saturent un mobile.
-  canvas.width = 0;
-  canvas.height = 0;
-  if (!result || result.type !== 'image/webp') throw new StorageUploadError('webp', 'Conversion WebP indisponible');
-  return result;
+  try {
+    const native = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', WEBP_QUALITY));
+    if (native?.type === 'image/webp') return native;
+    // Safari (donc tout navigateur iPhone/iPad, WebKit imposé) ne sait pas encoder le WebP :
+    // toBlob renvoie du PNG. Trigenys Storage n'accepte que le WebP → encodeur WASM en repli.
+    return await encodeWebPWithWasm(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  } finally {
+    // Libère la mémoire du canvas tout de suite : plusieurs photos de 12 Mpx saturent un mobile.
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/** Encodeur WebP WASM (libwebp de Squoosh), chargé seulement quand le navigateur ne sait pas faire. */
+async function encodeWebPWithWasm(pixels: ImageData): Promise<Blob> {
+  try {
+    const { default: encode } = await import('@jsquash/webp/encode');
+    const buffer = await encode(pixels, { quality: Math.round(WEBP_QUALITY * PERCENT) });
+    return new Blob([buffer], { type: 'image/webp' });
+  } catch (error) {
+    console.warn('[uploadService] encodeur WebP WASM indisponible', error);
+    throw new StorageUploadError('webp', 'Conversion WebP indisponible');
+  }
 }
 
 /** Original (côté max borné) + variantes plus étroites que l'original, décodées une seule fois. */

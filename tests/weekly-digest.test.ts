@@ -45,7 +45,7 @@ const weekly = (message?: string): StaffNotification => ({
       'Entrées 1 000 F | Sorties 400 F | Boss 0 F',
       '',
       '*À noter*',
-      '- Rien à signaler.',
+      '✅ Rien à signaler.',
     ].join('\n'),
   link_to_tab: 'analytics',
   link_to_id: null,
@@ -57,14 +57,14 @@ describe('Bilan hebdomadaire — mise en forme', () => {
     expect(isWeeklyDigest({ event_type: 'daily_digest' })).toBe(false);
   });
 
-  it('Telegram : titre et sections en gras, texte échappé, aucun emoji', () => {
+  it('Telegram : titre et sections en gras, texte échappé, emoji « À noter » conservé', () => {
     const text = formatTelegramNotification(weekly());
     expect(text.startsWith('<b>Bilan de la semaine du 09/11 au 15/11</b>\n\n')).toBe(true);
     expect(text).toContain('<b>Boutique A &amp; Co</b>');
     expect(text).toContain('<b>À noter</b>');
     expect(text).toContain('Entrées 1 000 F | Sorties 400 F | Boss 0 F');
     expect(text).not.toMatch(/\*/);
-    expect(text).not.toMatch(EMOJI);
+    expect(text).toContain('✅ Rien à signaler.');
   });
 
   it('garde une ligne vide entre sections et en écrase les doublons', () => {
@@ -82,7 +82,7 @@ describe('Bilan hebdomadaire — mise en forme', () => {
     expect(text.split('\n')[0]).toBe('*Bilan de la semaine du 09/11 au 15/11*');
     expect(text).toContain('*Total semaine*');
     expect(text.endsWith('\n\nhttps://example.test/admin/analytics')).toBe(true);
-    expect(text).not.toMatch(EMOJI);
+    expect(text).toContain('✅ Rien à signaler.');
     expect(formatPlainWeeklyDigest(weekly())).not.toContain('https://');
   });
 
@@ -153,7 +153,7 @@ describe('Bilan hebdomadaire — événement WhatsApp (Trigenys Notify)', () => 
       digestSections: [
         { title: 'Boutique A & Co', lines: ['Entrées : 1 000 F', 'Sorties : 400 F'] },
         { title: 'Total semaine', lines: ['Entrées 1 000 F | Sorties 400 F | Boss 0 F'] },
-        { title: 'À noter', lines: ['- Rien à signaler.'] },
+        { title: 'À noter', lines: ['✅ Rien à signaler.'] },
       ],
     });
     expect(JSON.stringify(event)).not.toContain('Bilan de la semaine');
@@ -224,5 +224,66 @@ describe('Migration 20261116_001 — boutiques actives sans rapport', () => {
 
   it('message sans emoji', () => {
     expect(sql.slice(sql.indexOf('AS $$'), sql.indexOf('$$;'))).not.toMatch(EMOJI);
+  });
+});
+
+describe('Migration 20261123_001 — emojis en tête des lignes « À noter »', () => {
+  const sql = readFileSync(
+    resolve(__dirname, '../supabase/migrations/20261123_001_weekly_digest_notes_emojis.sql'),
+    'utf8',
+  );
+  const previous = readFileSync(
+    resolve(__dirname, '../supabase/migrations/20261116_001_weekly_digest_silent_stores.sql'),
+    'utf8',
+  );
+  const fn = (s: string) => s.slice(s.indexOf('CREATE OR REPLACE FUNCTION'), s.indexOf('$$;'));
+  const lines = (s: string) => fn(s).split(/\r?\n/);
+  const NOTE_CONSTANT = /^\s+(v_nothing_to_report|v_no_report_\w+|v_note_\w+)\s+constant text\s+:= '(.+)';$/;
+
+  it('remplace la fonction sans toucher au job pg_cron, transactionnelle, même contrat', () => {
+    expect(sql).toMatch(/^BEGIN;$/m);
+    expect(sql).toMatch(/^COMMIT;$/m);
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.notify_weekly_digest(p_day date DEFAULT NULL)');
+    expect(sql).not.toMatch(/cron\.(schedule|unschedule)/);
+    expect(sql).toContain('ON CONFLICT (dedup_key) DO NOTHING');
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.notify_weekly_digest(date) FROM PUBLIC, anon, authenticated;');
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.notify_weekly_digest(date) TO service_role;');
+    const writes = sql.match(/\b(INSERT INTO|UPDATE|DELETE FROM)\s+[\w.]+/g) ?? [];
+    expect(writes).toEqual(['INSERT INTO public.admin_notifications']);
+  });
+
+  it('chaque type de ligne « À noter » a sa constante, ouverte par un emoji', () => {
+    const notes = lines(sql).map((l) => NOTE_CONSTANT.exec(l)).filter((m): m is RegExpExecArray => m !== null);
+    expect(notes.map((m) => m[1])).toEqual([
+      'v_nothing_to_report',
+      'v_no_report_week',
+      'v_no_report_store',
+      'v_note_cash_gap',
+      'v_note_closing_mismatch',
+      'v_note_no_inflow',
+      'v_note_missing_report',
+      'v_note_debts_up',
+    ]);
+    for (const m of notes) expect(m[2]).toMatch(/^\p{Extended_Pictographic}️? \S/u);
+    expect(new Set(notes.map((m) => m[2].split(' ')[0])).size).toBe(notes.length); // un emoji distinct par type
+    // Plus aucun libellé « À noter » rédigé inline : tout passe par les constantes.
+    expect(fn(sql)).not.toMatch(/v_notes := v_notes \|\| format\('/);
+  });
+
+  it('les emojis tiennent lieu de puce : plus de tiret, et aucun emoji hors « À noter »', () => {
+    expect(fn(sql)).not.toContain('v_bullet');
+    expect(fn(sql)).toContain("('*À noter*' || v_line_separator || array_to_string(v_notes, v_line_separator))");
+    const withEmoji = lines(sql).filter((l) => EMOJI.test(l));
+    expect(withEmoji.length).toBeGreaterThan(0);
+    expect(withEmoji.every((l) => NOTE_CONSTANT.test(l))).toBe(true);
+  });
+
+  it('ne change rien d’autre par rapport à 20261116_001', () => {
+    const removed = lines(previous).filter((l) => !lines(sql).includes(l));
+    // 4 constantes, 5 appels format() inline, 2 lignes d'assemblage
+    expect(removed).toHaveLength(11);
+    expect(removed.every((l) => /constant text|format\(|v_bullet/.test(l))).toBe(true);
+    const added = lines(sql).filter((l) => !lines(previous).includes(l));
+    expect(added.every((l) => NOTE_CONSTANT.test(l) || /v_note_|v_notes|À noter/.test(l))).toBe(true);
   });
 });

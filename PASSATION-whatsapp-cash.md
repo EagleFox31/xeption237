@@ -333,3 +333,18 @@ rapport « Boutique mfoundi mall » sans numéro reste `store_unresolved` (ou r�
 - Auto-fix : conflit avec `main` sur `docs/engineering/ERRORS_LOG.md` (entrées ajoutées en parallèle). Résolution :
   les deux côtés conservés en ordre chronologique (16/11 recollage, puis 17/11 troc ×2). Merge a60f8cf, 69 tests verts.
 - État : webhook en prod = 8b974fe, rapports Olembé corrigés, rien en attente côté caisse WhatsApp.
+
+## 2026-11-23 08:11 — Bilan hebdo : emojis dans « À noter » (migration 20261123_001)
+
+- Demande Anjl (23/11) : un emoji par type d’alerte dans la liste « À noter » du bilan de la semaine.
+  Le texte est construit en SQL (`notify_weekly_digest`) ; 20261116_001 est figée → nouvelle migration
+  `supabase/migrations/20261123_001_weekly_digest_notes_emojis.sql` (même contrat, cron intact) :
+  ⚠️ écart clôture/ouverture, ❌ clôture ≠ mouvements, 📭 aucune entrée, 📝 pas de rapport,
+  🔕 boutique muette, 💸 dettes en hausse, ✅ rien à signaler, 🚫 aucun rapport reçu. L’emoji remplace
+  le tiret. Notify (clone trigenys-notify-midweek, `unsafeText`) laisse passer les emojis.
+- Tests `tests/weekly-digest.test.ts` 25 verts (fixture et nouveau bloc 20261123_001) ; ADR-002 §6,
+  NOTIFICATIONS.md et en-tête `weeklyDigest.ts` mis à jour.
+- **Non appliquée en base** : `npm run db:apply -- supabase/migrations/20261123_001_weekly_digest_notes_emojis.sql`
+  sur accord d’Anjl (prochain bilan = lundi 30/11 07:00 UTC). Rien à redéployer côté Edge Functions.
+- Suite complète : 8 fichiers de tests React (OrderDetailModal, OrdersTab, TrocUpgradeChoice,
+  order-detail-outcome-actions…) échouent dans ce worktree, sans lien avec ce changement.

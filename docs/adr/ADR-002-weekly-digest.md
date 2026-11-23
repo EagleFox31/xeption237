@@ -29,6 +29,12 @@
    lien). Notify valide ces faits sur liste blanche et rend le même format (titres en gras, zéro
    emoji). Le type est restreint au groupe de test par `WAHA_EVENT_GROUPS_JSON` côté Notify :
    ouvrir le groupe Administration = modifier ce réglage, sans code.
+6. **Emojis dans « À noter »** (révision du 23/11/2026, migration `20261123_001`) : à la demande de
+   la direction, chaque ligne « À noter » s'ouvre par un emoji propre à son type d'alerte (écart de
+   caisse ⚠️, clôture incohérente ❌, journée sans entrée 📭, rapport manquant 📝, boutique muette 🔕,
+   dettes en hausse 💸, rien à signaler ✅) et remplace le tiret. Le reste du message reste sans
+   emoji ; Notify laisse passer ces lignes (seuls les caractères de contrôle, bidi et le balisage
+   sont refusés).
 
 ## Conséquences
 

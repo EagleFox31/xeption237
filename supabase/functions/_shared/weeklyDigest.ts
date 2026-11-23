@@ -3,7 +3,8 @@
  * Module pur, sans API Deno : testé côté Vitest.
  *
  * Le message SQL est déjà rédigé au format validé par la direction : sections séparées par une
- * ligne vide, titres de section entre astérisques (*Titre*), une donnée par ligne, aucun emoji.
+ * ligne vide, titres de section entre astérisques (*Titre*), une donnée par ligne ; emoji seulement
+ * en tête des lignes « À noter » (un par type d'alerte, migration 20261123_001).
  * Les adaptateurs ne font que traduire ce balisage (gras) et ne réécrivent pas le contenu.
  */
 

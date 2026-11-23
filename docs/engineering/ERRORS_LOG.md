@@ -880,3 +880,15 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
 - **Prévention** : test de bout en bout `customerContactTask` → `toNotifyEvent` dans
   `tests/waha-notify-channel.test.ts`. Règle : un nouvel usage d'une notification = un type à lui ; ne jamais
   réutiliser un `event_type` existant parce que son canal « marche déjà ».
+
+## 2026-11-18 — Recherche de prix lancée sur un chiffre déjà corrigé (Pixel 1 090 000)
+
+- **Symptôme** : une recherche de prix marché et une migration `trade_in_models` sont proposées pour les Pixel 7 Pro / 8 Pro
+  parce que leur prix de base serait de 1 090 000 FCFA, alors que ce prix n'est plus utilisé.
+- **Cause racine** : 1 090 000 était la base `market-price-intel` d'avant ADR-005. ADR-005 l'a remplacée le 17/11
+  par prix boutique × 1,7 (Pixel 8 Pro : 345 000). Une note de passation postérieure l'a recopiée comme « reste à faire »
+  sans vérifier le code, puis cette note a servi de point de départ.
+- **Classification** : near miss, donnée périmée reprise d'une note. Aucun changement appliqué (migration supprimée avant commit).
+- **Résolution** : vérification de l'ordre de `resolveBasePrice` et de `findLowestShopPrice` sur les vrais noms boutique.
+- **Prévention** : avant d'agir sur un chiffre lu dans une passation, le recalculer depuis le code ou la base. Une note
+  « reste à faire » doit citer la source qui la justifie.

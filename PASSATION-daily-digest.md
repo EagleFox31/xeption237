@@ -569,3 +569,42 @@
 - Correctif : type `troc_offer_revised` / `barter.offer_revised` (ADR-006). Xeption : branche `fix/troc-offer-revised-notification`, commit 8ac20d9. Notify : worktree `trigenys-notify-offer-revised`, branche `feat/barter-offer-revised`, commit 2860e08 (140/140 tests).
 - Rien poussé ni déployé. Ordre : Worker Notify, puis `save-trade-in` et `notify-staff` ; ajouter le type si `WAHA_EVENT_TYPES` / `TELEGRAM_EVENT_TYPES` sont fixés.
 - Reste : bon du Pixel 7 Pro expiré (24/09/2026) ; basePrice market-price-intel 1 090 000 suspect.
+
+## 2026-11-18 08:00 — Recherche prix Pixel 7 Pro / 8 Pro (troc)
+
+- Constat : basePrice market-price-intel 1 090 000 FCFA = prix neuf de lancement, hors marché local.
+- Marché : Pixel 7 Pro ~255 000 neuf CM (Glotelho), occasion US ~243 USD ; Pixel 8 Pro occasion US ~307-337 USD (Swappa avr. 2026), 290 000 CM (take.app).
+- Boutique Xeption : 7 Pro 180 000 ; 8 Pro 205 000 (non scellé) / 260 000 (128 Go) / 280 000 (256 Go).
+- Proposition : base_price = prix boutique (ADR-005) -> 7 Pro 180 000, 8 Pro 260 000. Aucun Pixel dans trade_in_models (vérifié lecture seule).
+- Rien modifié en base ni dans le code. Branches fix/troc-offer-revised-notification et feat/barter-offer-revised toujours non poussées.
+
+## 2026-11-18 08:08 — Correction : le 1 090 000 des Pixel était périmé
+
+- Le prix de base 1 090 000 était celui d'avant ADR-005. Il a été remplacé le 17/11 par prix boutique × 1,7 (7 Pro 305 000, 8 Pro 345 000).
+- L'entrée « Reste : basePrice 1 090 000 suspect » ci-dessus est donc fausse. Aucune migration Pixel n'est nécessaire, le fichier a été supprimé.
+- Entrée ajoutée dans ERRORS_LOG.md. Rien commité ni déployé. Les branches fix/troc-offer-revised-notification et feat/barter-offer-revised attendent toujours l'accord d'Anjl pour le push.
+
+## 2026-11-18 19:42 — Pilote 3D délégué, comparaison caisse semaine sur semaine
+
+- 3D portables : aucun meilleur connecteur que Magnific (13 moteurs : Tripo v3.1, Hi3D v3.0, Hunyuan, Meshy, Trellis).
+  Pilote XPS 14 (4 vues officielles, comparaison des moteurs, contrôle face aux photos, hybride en repli) délégué à la
+  session carrousel (PR #66) avec accord d'Anjl ; seuil de coût ~10 € avant de redemander. Résultat pas encore reçu.
+- Caisse lun–mer 16–18/11 vs 09–11/11 (lecture seule, `store_cash_reports`) : total 1 597 500 vs 1 330 500 (+20 %),
+  +3 % hors MF1092 ; MFOUNDI (= Mfoundi-Mall 1038) +7 % ; OLEMBE −64 % ; dettes MFOUNDI 4 287 500 (+240 000).
+- Inchangé : rien commité dans cette entrée (PASSATION + ERRORS_LOG modifiés), push/PR en attente d'accord d'Anjl.
+
+## 2026-11-18 19:45 — Bilan mi-semaine envoyé (groupe test)
+
+- Bilan lun 16 → mer 18/11 vs même période semaine passée envoyé dans « Xeption app test » (WAHA trigenys-test, HTTP 201), format validé (sans emoji, une donnée par ligne). Envoi manuel ponctuel, pas de type d'événement Notify.
+- Si un bilan mi-semaine régulier est voulu : nouveau type d'événement Notify + fonction planifiée (comme weekly_digest), à cadrer avec Anjl.
+
+## 2026-11-23 08:13 — Bilan mi-semaine : Notify déployé, Xeption en attente
+- PR Xeption EagleFox31/xeption237#67 (feat/midweek-cash-digest, 7e1f71e) : ouverte, CI verte, **non fusionnée**.
+- Notify : Trigenys/trigenys-notify#76 fusionnée (report.midweek_digest + WAHA_EVENT_GROUPS_JSON vers le groupe de test), Worker déployé depuis main (version 29e3ab10).
+- Reste à faire par Anjl : fusionner #67, puis `npm run db:apply -- supabase/migrations/20261118_001_midweek_digest.sql`, puis redéployer notify-staff (flags du projet). Premier envoi : mercredi 22 h 30 Douala après application.
+- Stash « midweek-park-docs-8d99065a » réappliqué sur fix/troc-offer-revised-notification puis supprimé.
+
+## 2026-11-23 09:12 — Bilan mi-semaine en prod
+- Migration 20261118_001 déjà appliquée (19/11 06:40) ; vérifié en lecture : notify_midweek_digest présente, cron midweek-digest-wednesday '30 21 * * 3' actif, aucune notification encore (premier envoi mercredi 25/11 22 h 30 Douala).
+- notify-staff redéployé depuis feat/midweek-cash-digest (7e1f71e). Un déploiement intermédiaire depuis fix/troc-offer-revised-notification (code non poussé, sans midweek) a été remplacé.
+- PR EagleFox31/xeption237#67 encore à fusionner pour que main = prod. troc_offer_revised (8ac20d9) n'est PAS en prod.

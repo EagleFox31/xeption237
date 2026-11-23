@@ -48,6 +48,7 @@ export type NotificationEventType =
   | 'order_unreachable'
   | 'order_stale'
   | 'weekly_digest'
+  | 'midweek_digest'
   | 'manual';
 
 export interface CreateNotificationInput {

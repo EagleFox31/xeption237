@@ -24,6 +24,15 @@ const EXTRA_BLANK_LINES = /\n{3,}/g;
 export const isWeeklyDigest = (n: Pick<WeeklyDigestNotification, 'event_type'>): boolean =>
   n.event_type === WEEKLY_DIGEST_EVENT_TYPE;
 
+/** Bilan de mi-semaine (notify_midweek_digest, pg_cron du mercredi soir) : même format, ADR-006. */
+export const MIDWEEK_DIGEST_EVENT_TYPE = 'midweek_digest';
+
+/** Bilans de caisse pré-rédigés en SQL : mise en forme, faits WhatsApp et troncature communs. */
+export const CASH_DIGEST_EVENT_TYPES: readonly string[] = [WEEKLY_DIGEST_EVENT_TYPE, MIDWEEK_DIGEST_EVENT_TYPE];
+
+export const isCashDigest = (n: Pick<WeeklyDigestNotification, 'event_type'>): boolean =>
+  CASH_DIGEST_EVENT_TYPES.includes(n.event_type);
+
 /** Lignes du message, espaces de bord retirés ; les lignes vides (séparateurs de section) sont gardées. */
 const normalizedLines = (message: string): string[] =>
   message.replace(/\r\n?/g, '\n').replace(EXTRA_BLANK_LINES, '\n\n').trim().split('\n').map((l) => l.trim());

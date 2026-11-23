@@ -348,3 +348,7 @@ rapport « Boutique mfoundi mall » sans numéro reste `store_unresolved` (ou r�
   sur accord d’Anjl (prochain bilan = lundi 30/11 07:00 UTC). Rien à redéployer côté Edge Functions.
 - Suite complète : 8 fichiers de tests React (OrderDetailModal, OrdersTab, TrocUpgradeChoice,
   order-detail-outcome-actions…) échouent dans ce worktree, sans lien avec ce changement.
+
+## 2026-11-23 08:14 — Migration 20261123_001 appliquée en prod
+
+- Appliquée via `scripts/apply-migration.mjs` (Postgres direct, enregistrée dans `schema_migrations`), env du dépôt principal chargé car le `.env` du worktree est vide. `notify_weekly_digest` contient les 8 emojis. Premier bilan concerné : lundi 30/11 07:00 UTC.

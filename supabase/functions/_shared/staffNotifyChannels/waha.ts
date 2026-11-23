@@ -15,11 +15,11 @@ import {
   type StaffNotifyContext,
 } from '../staffNotify.ts';
 import {extractNotificationFacts} from '../staffNotifyFacts.ts';
-import {isWeeklyDigest,trimWeeklyDigest,type WeeklyDigestFacts} from '../weeklyDigest.ts';
+import {isCashDigest,trimWeeklyDigest,type WeeklyDigestFacts} from '../weeklyDigest.ts';
 
 export const WAHA_DEFAULT_EVENT_TYPES = [
   'order_created', 'order_paid', 'troc_submitted', 'voucher_expiring', 'stock_out', 'stock_low', 'store_cash_report',
-  'debt_overdue','order_delivered','order_cancelled','order_unreachable','order_stale','weekly_digest'
+  'debt_overdue','order_delivered','order_cancelled','order_unreachable','order_stale','weekly_digest','midweek_digest'
 ];
 
 /**
@@ -50,7 +50,8 @@ export const NOTIFY_EVENT_ALIASES: Record<string,string> = {
   marketplace_listed:'marketplace.listing_created',
   store_cash_report:'cash_report.closed',
   debt_overdue:'finance.debt_overdue',
-  weekly_digest:'report.weekly_digest'
+  weekly_digest:'report.weekly_digest',
+  midweek_digest:'report.midweek_digest'
 };
 // Every alias must also be in Trigenys Notify's ALLOWED_TYPES, or it is rejected with HTTP 400.
 
@@ -101,14 +102,14 @@ export function toNotifyEvent(n:StaffNotification, _ctx:StaffNotifyContext) {
     audience:'staff',
     ...(facts?{facts}:{}),
     // Do not use a client-controlled origin from message or source settings.
-    // The weekly digest has no link: Notify prefixes links with an emoji (validated format: none).
-    ...(isWeeklyDigest(n)?{}:{actionUrl:notificationLink(n,{siteUrl:'https://www.xeptionetwork.shop'}).url})
+    // Cash digests (weekly, mid-week) have no link: Notify prefixes links with an emoji (validated format: none).
+    ...(isCashDigest(n)?{}:{actionUrl:notificationLink(n,{siteUrl:'https://www.xeptionetwork.shop'}).url})
   };
   // Deterministic trim: a long basket keeps its first lines, the total stays exact.
   const items=Array.isArray(facts?.items)?facts.items:undefined;
   const size=()=>new TextEncoder().encode(JSON.stringify(event)).length;
   while(items&&items.length>1&&size()>MAX_EVENT_BYTES)items.pop();
-  if(isWeeklyDigest(n)&&facts)trimWeeklyDigest(facts as unknown as WeeklyDigestFacts,size,MAX_EVENT_BYTES);
+  if(isCashDigest(n)&&facts)trimWeeklyDigest(facts as unknown as WeeklyDigestFacts,size,MAX_EVENT_BYTES);
   return event;
 }
 

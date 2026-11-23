@@ -220,7 +220,9 @@ describe('Xeption producer -> Trigenys Notify',()=>{
       'order.created', 'order.paid', 'barter.voucher_expiring', 'cash_report.closed', 'finance.debt_overdue',
       'order.delivered', 'order.cancelled', 'order.unreachable', 'order.stale',
       // Added by trigenys-notify branch feat/xeption-weekly-digest: deploy the Worker first.
-      'report.weekly_digest'
+      'report.weekly_digest',
+      // Added by trigenys-notify branch feat/xeption-midweek-digest (c8825d7): deploy the Worker first.
+      'report.midweek_digest'
     ]);
     for (const t of WAHA_DEFAULT_EVENT_TYPES) expect(NOTIFY_ALLOWED_TYPES.has(NOTIFY_EVENT_ALIASES[t])).toBe(true);
     for (const alias of Object.values(NOTIFY_EVENT_ALIASES)) expect(NOTIFY_ALLOWED_TYPES.has(alias)).toBe(true);

@@ -98,6 +98,22 @@ describe('uploadTrocPhotos', () => {
     expect(trocUploadErrorMessage(new StorageUploadError('webp', 'x'), 1)).not.toMatch(/chrome/i);
   });
 
+  it('accepte une photo au type vide grâce à son extension (sélecteurs Android)', async () => {
+    invoke.mockResolvedValue({ data: { token: 't', uploadUrl: '/u/1', mediaUrl: '/m/1', origin: 'https://storage.example' }, error: null });
+    fetchMock.mockResolvedValue({ ok: true });
+    const untyped = new File([new Uint8Array([1, 2, 3])], 'IMG_0001.JPG', { type: '' });
+
+    await expect(uploadTrocPhotos([untyped], 'sess')).resolves.toEqual(['https://storage.example/m/1']);
+  });
+
+  it('donne un message HEIC dédié quand le navigateur ne sait pas le décoder', async () => {
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new Error('unsupported'); }));
+    const heic = new File([new Uint8Array([1, 2, 3])], 'photo.heic', { type: 'image/heic' });
+
+    await expect(uploadTrocPhotos([heic], 'sess')).rejects.toThrow(/Photo 1 .*HEIC.*\(code heic\)/);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('distingue une coupure réseau pendant l\'envoi', async () => {
     invoke.mockResolvedValue({ data: { token: 't', uploadUrl: '/u/1', mediaUrl: '/m/1', origin: 'https://storage.example' }, error: null });
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));

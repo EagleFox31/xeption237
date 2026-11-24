@@ -913,3 +913,17 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
 - **Prévention** : `tests/unit/uploadTrocPhotos.test.ts` simule le cas Safari (PNG → WASM → envoi WebP), l'échec du
   repli et l'absence de conseil « Chrome ». Règle : toute API navigateur de média (encodage, codecs, capture) doit
   avoir un chemin vérifié pour WebKit iOS avant mise en prod.
+
+## 2026-11-24 — Photos refusées sur Android : type de fichier vide, HEIC illisible
+
+- **Symptôme** (relevé à la revue, pas de signalement client) : une photo choisie depuis Google Drive ou un
+  gestionnaire de fichiers Android est refusée en « format non pris en charge » ; une photo Samsung HEIC échoue
+  en « code decode » avec le conseil de réessayer, sans issue.
+- **Cause racine** : le filtre `file.type.startsWith('image/')`, recopié en trois endroits, suppose un type MIME
+  toujours renseigné. Certains sélecteurs le laissent vide ou mettent `application/octet-stream`. Chrome Android
+  ne sait pas décoder le HEIC.
+- **Classification** : capacité navigateur supposée universelle (même famille que l'entrée « code webp » du 23/11).
+- **Résolution** : `utils/imageFile.ts` (`isImageFile` : repli sur l'extension, `isHeicFile`) utilisé par
+  `uploadService`, `TrocChatFlow` et `compressImageForAi`. Nouveau code `heic` avec un message qui dit quoi faire.
+- **Prévention** : `tests/unit/imageFile.test.ts` et deux cas dans `tests/unit/uploadTrocPhotos.test.ts`. Règle :
+  ne jamais filtrer un fichier sur `file.type` seul ; passer par `isImageFile`.

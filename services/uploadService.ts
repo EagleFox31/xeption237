@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import { STORAGE_VARIANT_WIDTHS } from '../utils/mediaOptimization';
+import { isHeicFile, isImageFile } from '../utils/imageFile';
 
 
 const WEBP_QUALITY = 0.85;
@@ -16,6 +17,7 @@ type StorageFolder = 'products' | 'trocs';
 export type StorageUploadErrorCode =
   | 'format'
   | 'decode'
+  | 'heic'
   | 'webp'
   | 'too_large'
   | 'rate_limited'
@@ -34,6 +36,7 @@ const TROC_UPLOAD_MESSAGES: Record<StorageUploadErrorCode, string> = {
   format: "ce format de photo n'est pas pris en charge. Reprenez la photo avec l'appareil photo.",
   decode: "votre navigateur n'a pas pu ouvrir la photo. Reprenez-la ou essayez avec Chrome.",
   // Pas « essayez avec Chrome » : sur iPhone, Chrome utilise le même moteur que Safari.
+  heic: "cette photo est au format HEIC, que votre navigateur ne sait pas ouvrir. Prenez-la directement avec le bouton appareil photo, ou réglez l'appareil photo en JPEG (« Plus compatible »).",
   webp: "votre téléphone n'a pas pu préparer la photo. Mettez votre navigateur à jour ou réessayez depuis un autre appareil.",
   too_large: 'la photo est trop lourde. Reprenez-la de plus près, sans zoom.',
   rate_limited: "trop d'envois en peu de temps. Réessayez dans une heure.",
@@ -104,8 +107,15 @@ async function encodeWebPWithWasm(pixels: ImageData): Promise<Blob> {
 
 /** Original (côté max borné) + variantes plus étroites que l'original, décodées une seule fois. */
 async function convertToWebP(file: File, maxSide: number = MAX_SIDE, withVariants = true): Promise<{ original: Blob; variants: { width: number; blob: Blob }[] }> {
-  if (!file.type.startsWith('image/')) throw new StorageUploadError('format', 'Format image non pris en charge');
-  const bitmap = await decodeImage(file);
+  if (!isImageFile(file)) throw new StorageUploadError('format', 'Format image non pris en charge');
+  let bitmap: DecodedImage;
+  try {
+    bitmap = await decodeImage(file);
+  } catch (error) {
+    // Chrome Android ne décode pas le HEIC : message dédié plutôt qu'un « réessayez » sans issue.
+    if (isHeicFile(file)) throw new StorageUploadError('heic', 'Photo HEIC non décodable');
+    throw error;
+  }
   try {
     const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
     const original = await renderWebP(bitmap, scale);

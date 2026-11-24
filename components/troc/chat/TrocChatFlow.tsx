@@ -5,6 +5,7 @@ import { KNOWN_BRANDS } from '../../../constants/trocCatalog';
 import { fetchArgusModels, fetchArgusBrands, type TradeInModel } from '../../../services/trocEvaluationService';
 import { BotBubble, UserBubble, TypingIndicator } from './ChatBubble';
 import { isValidImei } from '../../../utils/imeiValidation';
+import { isImageFile } from '../../../utils/imageFile';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -418,7 +419,7 @@ export const TrocChatFlow: React.FC<TrocChatFlowProps> = ({
       case 'photos': {
         const handleFiles = (files: FileList | null) => {
           if (!files) return;
-          const newFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+          const newFiles = Array.from(files).filter(isImageFile);
           onPhotosChange([...photos, ...newFiles].slice(0, 6));
         };
         const removePhoto = (i: number) => onPhotosChange(photos.filter((_, idx) => idx !== i));

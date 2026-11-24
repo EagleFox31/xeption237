@@ -1,5 +1,7 @@
 /** Réduit la taille des images avant envoi à Gemini (quota + latence). */
 
+import { isImageFile } from './imageFile';
+
 const DEFAULT_MAX_SIDE = 1024;
 const DEFAULT_QUALITY = 0.82;
 
@@ -8,7 +10,7 @@ export async function compressFileForAiVision(
   maxSide = DEFAULT_MAX_SIDE,
   quality = DEFAULT_QUALITY,
 ): Promise<File> {
-  if (!file.type.startsWith('image/')) return file;
+  if (!isImageFile(file)) return file;
 
   let bitmap: ImageBitmap | null = null;
   try {

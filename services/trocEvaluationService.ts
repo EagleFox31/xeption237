@@ -625,6 +625,10 @@ export const evaluateDevice = async (
       'Estimation basée sur vos déclarations et votre IMEI. L’état réel de l’appareil et vos photos seront vérifiés lors du dépôt en boutique.';
   }
 
+  // Sans prix de référence, aucune justification d'état n'a de sens : le score 0
+  // ne juge pas l'appareil, il signale un chiffrage à faire par le staff.
+  if (finalOffer.blockerReason === 'no_base_price') justification = TROC_MESSAGES.no_base_price;
+
   return {
     score: finalOffer.conditionScore,
     scoreColor: finalOffer.scoreColor,

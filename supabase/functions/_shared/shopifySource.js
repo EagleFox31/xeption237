@@ -41,8 +41,29 @@
  */
 const RANGE_QUALIFIERS = ['pro', 'max', 'plus', 'ultra', 'mini', 'lite', 'fe', 'air'];
 
+/**
+ * Les annonces d'occasion collent souvent le qualificatif au numero : « s20fe »,
+ * « 13promax ». Sans decoupage, « Galaxy S20FE » n'avait aucun qualificatif et
+ * etait rejete pour le modele « Galaxy S20 FE ».
+ * Le qualificatif n'est detache que s'il suit un chiffre : « fever » ou « airpods »
+ * restent intacts.
+ */
+const GLUED_QUALIFIERS = new RegExp(`^([a-z]*\\d+)((?:${RANGE_QUALIFIERS.join('|')})+)$`);
+const SINGLE_QUALIFIER = new RegExp(`(${RANGE_QUALIFIERS.join('|')})`, 'g');
+
+const splitGluedQualifiers = (word) => {
+  const match = GLUED_QUALIFIERS.exec(word) ?? (/^(?:pro|max|plus|ultra|mini|lite|fe|air){2,}$/.test(word) ? [word, '', word] : null);
+  if (!match) return [word];
+  const [, base, suffix] = match;
+  return [base, ...(suffix.match(SINGLE_QUALIFIER) ?? [])].filter(Boolean);
+};
+
 const qualifiersIn = (value) => {
-  const words = String(value ?? '').toLowerCase().split(/[^a-z0-9+]+/).filter(Boolean);
+  const words = String(value ?? '')
+    .toLowerCase()
+    .split(/[^a-z0-9+]+/)
+    .filter(Boolean)
+    .flatMap(splitGluedQualifiers);
   return new Set(RANGE_QUALIFIERS.filter((q) => words.includes(q)));
 };
 

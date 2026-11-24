@@ -11,6 +11,7 @@ import { resteAPayer } from '../../../services/trocCheckoutService';
 import { notifyError, notifyInfo, notifySuccess } from '../../../utils/notify';
 import { AlertTriangle } from 'lucide-react';
 import { detectDuplicates } from '../../../utils/trocDuplicates';
+import { trocScoreDisplay } from '../../../utils/trocScoreDisplay';
 
 interface TrocTabProps {
   requests: TradeInRequest[];
@@ -640,11 +641,11 @@ export const TrocTab: React.FC<TrocTabProps> = ({
                         <PaymentChannelBadge channel={pay.channel} />
                       </span>
                     )}
-                    {req?.ai_score != null && (
+                    {req && trocScoreDisplay(req) && (
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-bold ${SCORE_COLOR_CLASSES[req.ai_score_color ?? 'red']}`}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-bold ${SCORE_COLOR_CLASSES[trocScoreDisplay(req)!.color]}`}
                       >
-                        {req.ai_score}/100
+                        {trocScoreDisplay(req)!.label}
                       </span>
                     )}
                     {req?.trade_in_grade && (
@@ -793,11 +794,11 @@ export const TrocTab: React.FC<TrocTabProps> = ({
                       {formatDateTime(pay?.paid_at ?? (pay?.status === 'paid' ? pay.created_at : undefined))}
                     </td>
                     <td className="px-4 py-3">
-                      {req?.ai_score != null ? (
+                      {req && trocScoreDisplay(req) ? (
                         <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold ${SCORE_COLOR_CLASSES[req.ai_score_color ?? 'red']}`}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold ${SCORE_COLOR_CLASSES[trocScoreDisplay(req)!.color]}`}
                         >
-                          {req.ai_score}/100
+                          {trocScoreDisplay(req)!.label}
                         </span>
                       ) : (
                         '—'

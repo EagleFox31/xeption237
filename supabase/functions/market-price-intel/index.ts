@@ -4,6 +4,7 @@ const Deno = globalThis.Deno;
 import { assertAiRateLimit, rateLimitJsonResponse } from '../_shared/rateLimit.ts';
 import { parseModelChain, DEFAULT_TEXT_MODELS, shouldTryNextModel } from '../_shared/geminiModels.ts';
 import { searchShopify, fetchShopifyCollection, SHOPIFY_SOURCES, sameRange } from '../_shared/shopifySource.js';
+import { searchCoinAfrique, COINAFRIQUE_SOURCE } from '../_shared/coinAfriqueSource.js';
 
 export {};
 
@@ -553,6 +554,45 @@ const scrapeOffersViaDuckDuckGo = async (query: string, ctx: MatchContext): Prom
  * parce que la fenetre de +/-220 caracteres attrapait le prix du produit voisin.
  * L'API rend la question sans objet.
  */
+/**
+ * Retient une annonce d'occasion si elle designe bien le modele demande.
+ *
+ * On n'utilise PAS computeRelevance ici : son mode strict exige que la MARQUE
+ * figure dans le texte, or les titres de petites annonces n'en portent pas
+ * (« Iphone 13 seconde main - 6.1'' - Dual nano Sim »). Le test porte donc sur
+ * les jetons du modele, que sameRange complete en interdisant les melanges de gamme.
+ */
+const toUsedOffer = (
+  title: string,
+  price: number,
+  source: string,
+  url: string,
+  model: string,
+  ctx: MatchContext,
+): Offer | null => {
+  if (!sameRange(title, model)) return null;
+  const haystack = normalize(title);
+  const tokens = ctx.significantModelTokens.length ? ctx.significantModelTokens : ctx.modelTokens;
+  if (!tokens.length || !tokens.every((t) => haystack.includes(t))) return null;
+  if (!Number.isFinite(price) || price < MIN_PRICE_XAF || price > MAX_PRICE_XAF) return null;
+  return { price, source, url, snippet: title, title, relevance: 10, structured: true };
+};
+
+/**
+ * Annonces d'occasion CoinAfrique, lues en direct (page rendue cote serveur).
+ * Une requete par estimation ; le resultat global est mis en cache plus bas.
+ */
+const collectCoinAfriqueUsed = async (
+  brand: string,
+  model: string,
+  ctx: MatchContext,
+): Promise<Offer[]> => {
+  const listings = await searchCoinAfrique(`${brand} ${model}`.trim(), { timeoutMs: FETCH_TIMEOUT_MS });
+  return listings
+    .map((l) => toUsedOffer(l.title, l.price, COINAFRIQUE_SOURCE, l.url, model, ctx))
+    .filter(Boolean) as Offer[];
+};
+
 /** Fraicheur maximale d'un releve d'occasion collecte par le moteur de rendu. */
 const USED_OFFER_MAX_AGE_DAYS = 45;
 
@@ -601,34 +641,16 @@ const dbGetUsedOffers = async (
     if (!Array.isArray(rows)) return [];
 
     return rows
-      .map((row: any): Offer | null => {
-        const title = String(row?.title ?? '');
-        if (!sameRange(title, model)) return null;
-
-        // On n'utilise PAS computeRelevance ici : son mode strict exige que la
-        // MARQUE figure dans le texte, or ces titres de petites annonces n'en
-        // portent pas (« Iphone 13 seconde main - 6.1'' - Dual nano Sim »).
-        // Le test porte donc sur les jetons du modele, que sameRange complete
-        // deja en interdisant les melanges de gamme.
-        const haystack = normalize(title);
-        const tokens = ctx.significantModelTokens.length
-          ? ctx.significantModelTokens
-          : ctx.modelTokens;
-        if (!tokens.length || !tokens.every((t) => haystack.includes(t))) return null;
-
-        const price = Number(row?.price_xaf ?? 0);
-        if (!Number.isFinite(price) || price < MIN_PRICE_XAF || price > MAX_PRICE_XAF) return null;
-
-        return {
-          price,
-          source: String(row?.source ?? 'rendu'),
-          url: String(row?.source_url ?? ''),
-          snippet: title,
-          title,
-          relevance: 10,
-          structured: true,
-        };
-      })
+      .map((row: any) =>
+        toUsedOffer(
+          String(row?.title ?? ''),
+          Number(row?.price_xaf ?? 0),
+          String(row?.source ?? 'rendu'),
+          String(row?.source_url ?? ''),
+          model,
+          ctx,
+        ),
+      )
       .filter(Boolean) as Offer[];
   } catch {
     return [];
@@ -981,14 +1003,11 @@ Deno.serve(async (req: Request) => {
 
     // Occasion collectee hors ligne (moteur de rendu) : Deno ne peut pas lire
     // ces sources en direct, elles ne rendent leurs fiches qu'apres JavaScript.
-    const renderedUsed = await dbGetUsedOffers(
-      deviceBrand,
-      deviceModel,
-      countryCode,
-      matchCtx,
-      supabaseUrl,
-      serviceKey,
-    );
+    // Petites annonces CoinAfrique : lues en direct, en parallele du releve rendu.
+    const [renderedUsed, coinAfriqueUsed] = await Promise.all([
+      dbGetUsedOffers(deviceBrand, deviceModel, countryCode, matchCtx, supabaseUrl, serviceKey),
+      countryCode === 'CM' ? collectCoinAfriqueUsed(deviceBrand, deviceModel, matchCtx) : Promise.resolve([]),
+    ]);
 
     let offers = shopify.offers.length
       ? shopify.offers
@@ -1027,7 +1046,11 @@ Deno.serve(async (req: Request) => {
 
     // Reference OCCASION : collections reconditionnees (API) + releves rendus.
     // C'est la donnee de la BONNE NATURE pour une reprise — le reste est du neuf.
-    const allUsed = [...shopify.usedOffers, ...renderedUsed];
+    // Les annonces de particuliers sont bruitees (prix d'appel, pieces) : on retire
+    // les valeurs aberrantes avant la mediane.
+    const allUsed = filterOutlierOffers(
+      [...shopify.usedOffers, ...renderedUsed, ...coinAfriqueUsed].sort((a, b) => a.price - b.price),
+    );
     const usedPrices = allUsed.map((o) => o.price).sort((a, b) => a - b);
     const usedReference = usedPrices.length ? median(usedPrices) : 0;
     const usedSources = [...new Set(allUsed.map((o) => o.source))];
@@ -1035,7 +1058,13 @@ Deno.serve(async (req: Request) => {
     const prices = offers.map((o) => o.price);
     const lowPrices = prices.slice(0, 3);
     const highPrices = [...prices].slice(-3).reverse();
-    const referencePrice = median(prices);
+    // Modele plus vendu neuf localement : la mediane d'occasion sert de reference.
+    // Les consommateurs (`trocEvaluationService`, `save-trade-in`) la traitent comme
+    // un prix de base ; appliquer la decote de reprise a un prix deja d'occasion
+    // donne une offre prudente, ce qui est voulu (politique de reprise serree).
+    const newReference = median(prices);
+    const referencePrice = newReference || usedReference;
+    const referenceKind = newReference ? 'new' : usedReference ? 'used' : 'none';
     const sourceCount = new Set(offers.map((o) => o.source)).size;
 
     const averageRelevance =
@@ -1090,6 +1119,8 @@ Deno.serve(async (req: Request) => {
         /** Mediane des reconditionnes du meme modele, 0 si aucun. */
         usedReference,
         usedSampleCount: allUsed.length,
+        /** Nature de `referencePrice` : neuf, mediane d'occasion (repli) ou aucune. */
+        referenceKind,
         /** Sources d'occasion distinctes ayant contribue. */
         usedSources,
         /** true = titres et prix apparies a la source, aucune deduction. */

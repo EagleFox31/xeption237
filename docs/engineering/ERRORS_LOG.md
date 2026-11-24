@@ -927,3 +927,26 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
   `uploadService`, `TrocChatFlow` et `compressImageForAi`. Nouveau code `heic` avec un message qui dit quoi faire.
 - **Prévention** : `tests/unit/imageFile.test.ts` et deux cas dans `tests/unit/uploadTrocPhotos.test.ts`. Règle :
   ne jamais filtrer un fichier sur `file.type` seul ; passer par `isImageFile`.
+
+## 2026-11-24 — Troc à « 0 / 100 » faute de prix : collecte d'occasion morte depuis le 14/09
+
+- **Symptôme** : un dossier Galaxy S20 FE 5G sort à « 0 / 100 », grade refus, alors que l'appareil est courant
+  sur le marché camerounais. Le staff lit un appareil en ruine.
+- **Cause racine** (cumul) :
+  1. le workflow hebdomadaire `render-market-sources.yml` échoue depuis le 14/09 sur `npm ci` : Node 20 / npm 10
+     relit mal le lock écrit par npm 11 (« Missing … from lock file »). Échec silencieux : personne n'est alerté ;
+  2. les relevés de `market_used_offers` ont donc plus de 45 jours et sont filtrés (`USED_OFFER_MAX_AGE_DAYS`) ;
+  3. `sameRange` rejetait les titres collés (« S20FE », « 13promax ») ;
+  4. le modèle n'est plus vendu neuf localement et `market-price-intel` ne renvoyait que le prix neuf :
+     `usedReference` était calculé mais lu par personne ;
+  5. `no_base_price` donne un score 0 affiché tel quel, avec une justification d'état sans objet.
+- **Classification** : tâche planifiée non surveillée + contrat de réponse à moitié consommé + affichage qui confond
+  « pas de prix » et « mauvais état ».
+- **Résolution** : workflow sur Node 24 ; découpage des qualificatifs collés ; nouvelle source CoinAfrique
+  (`_shared/coinAfriqueSource.js`, une requête par estimation, mise en cache) ; `referencePrice` se replie sur la
+  médiane d'occasion quand il n'y a pas de neuf (`referenceKind: 'used'`) ; « À estimer » côté staff
+  (`utils/trocScoreDisplay.ts`) et justification dédiée.
+- **Prévention** : `tests/unit/sameRange.test.ts`, `tests/unit/coinAfriqueSource.test.ts`,
+  `tests/unit/trocScoreDisplay.test.ts`. Règles : un workflow qui alimente la prod doit tourner sur la même version
+  de Node que les autres ; un champ de réponse ajouté doit avoir un consommateur ou être retiré. Reste à faire :
+  alerte quand le dernier relevé de `market_used_offers` dépasse l'âge maximal.

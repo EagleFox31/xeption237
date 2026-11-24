@@ -8,6 +8,7 @@ import { completeTrocWithSale, getTargetPricing, resteAPayer, resolveTrocTargetS
 import { reevaluateAndPersist } from '../../../services/trocEvaluationService';
 import { VoucherExpiryBadge } from '../shared/VoucherExpiryBadge';
 import { notifyError, notifySuccess } from '../../../utils/notify';
+import { trocScoreDisplay } from '../../../utils/trocScoreDisplay';
 import { supabase } from '../../../services/supabaseClient';
 
 interface StatusHistoryRow {
@@ -100,6 +101,8 @@ export const TrocDetailsModal: React.FC<TrocDetailsModalProps> = ({ request, onC
       });
     return () => { alive = false; };
   }, [request.id, request.status]);
+
+  const score = trocScoreDisplay(request);
 
   const act = async (to: TradeInRequest['status']) => {
     setBusy(true);
@@ -219,9 +222,9 @@ export const TrocDetailsModal: React.FC<TrocDetailsModalProps> = ({ request, onC
             <div className="bg-white/5 border border-white/10 p-5 rounded-sm">
               <div className="flex justify-between items-start mb-3">
                 <p className="text-[10px] font-tech text-xeption-gold uppercase tracking-widest">Analyse IA (Gemini Vision)</p>
-                {request.ai_score != null && (
-                  <span className={`px-3 py-1 border rounded-full text-sm font-bold font-tech ${SCORE_COLOR_CLASSES[request.ai_score_color ?? 'red']}`}>
-                    {request.ai_score} / 100
+                {score && (
+                  <span className={`px-3 py-1 border rounded-full text-sm font-bold font-tech ${SCORE_COLOR_CLASSES[score.color]}`}>
+                    {score.label}
                   </span>
                 )}
               </div>

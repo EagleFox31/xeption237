@@ -46,7 +46,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # 24 comme les autres workflows : le lock est écrit par npm 11, que npm 10 (Node 20)
+          # relit mal (« Missing: … from lock file » sur les dépendances optionnelles Linux).
+          node-version: 24
           cache: npm
 
       - run: npm ci

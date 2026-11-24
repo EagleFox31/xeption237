@@ -8,6 +8,10 @@ export const TROC_MESSAGES = {
   imei_blacklisted:
     'Cet appareil ne peut pas être accepté en troc — il est signalé comme bloqué ou volé.',
 
+  /** Aucun prix de référence trouvé : pas de verdict sur l'état, le staff chiffre en boutique. */
+  no_base_price:
+    'Prix de référence introuvable pour ce modèle : l’estimation sera faite par notre équipe en boutique.',
+
   // Evaluation modes
   heuristic: (
     batteryHealth: number,

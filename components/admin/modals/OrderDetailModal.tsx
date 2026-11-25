@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Order } from '../../../types';
 import { X, User, MapPin, CreditCard, Package, Truck, Phone, Mail, RefreshCw, Smartphone, Tag, MessageCircle } from 'lucide-react';
 import OrderFeedbackInviteButton from '../OrderFeedbackInviteButton';
@@ -64,7 +65,10 @@ const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   const discount = Number(order.discountAmount || 0) > 0 ? Number(order.discountAmount) : 0;
   const deliveryCost = order.deliveryMode === 'pickup' ? 0 : Math.max(0, order.total + discount - itemsSubtotal);
 
-  return (
+  // Portail vers <body> : rendue dans <main> (adminUi.main = relative z-10), la modale
+  // restait plafonnée à z-10 malgré son z-[70] et passait sous la barre du bas mobile (z-50),
+  // masquant les actions de clôture (OrderOutcomeActions : Livrée, Annulée…).
+  return createPortal(
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="bg-[#09090b] border-t sm:border border-white/10 w-full max-w-3xl h-[92dvh] sm:h-auto sm:max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-lg shadow-2xl overflow-hidden relative">
         
@@ -328,7 +332,8 @@ const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 
         {showOutcome && outcome ? <OrderOutcomeActions order={order} handlers={outcome} /> : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

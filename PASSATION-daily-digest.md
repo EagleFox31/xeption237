@@ -578,3 +578,12 @@
 - Suite possible : 10 autres surcouches `fixed inset-0` de `components/admin` sans portail.
 - S20 FE : absent de `trade_in_models` et de `phone_releases`. Le boss le vend 85 000, ce qui donne une base de 85 000, soit un bon d'achat d'environ 43 350 au maximum (coefficient « high » 0,85). L'ajout au catalogue attend l'accord d'Anjl.
 - Les entrées de PASSATION de cette session sont dans ce fichier (mapping « xeption rapport » dans `.claude/sessions.json` du worktree).
+
+## 2026-11-25 15:45 — App Android staff : cadrage validé
+
+- PR #71 (fiche commande mobile, portail) fusionnée. Branche `fix/order-modal-mobile-actions` terminée.
+- Inventaire du bot Telegram fait : ventes, stock, prix, caisse, dettes, troc, RH, création produit, alertes, bilans, Mini App.
+- Décision d'Anjl : l'app Android est un **complément** de Telegram (accueil vers le bot + natif : impression, USSD, photo, hors ligne plus tard), pas un doublon.
+- Cadrage écrit : `docs/plans/PLAN_APP_ANDROID_STAFF.md` sur la branche `docs/plan-app-android-staff` (depuis main), **non commité**.
+- Prochaine étape : réponses aux questions ouvertes du plan (imprimante, USSD, distribution), puis réalisation V1 dans une session dédiée.
+- Toujours en attente d'accord : S20 FE dans `trade_in_models` à 85 000.

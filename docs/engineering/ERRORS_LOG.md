@@ -950,3 +950,11 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
   `tests/unit/trocScoreDisplay.test.ts`. Règles : un workflow qui alimente la prod doit tourner sur la même version
   de Node que les autres ; un champ de réponse ajouté doit avoir un consommateur ou être retiré. Reste à faire :
   alerte quand le dernier relevé de `market_used_offers` dépasse l'âge maximal.
+
+## 2026-11-25 — Modale commande : actions masquées par la barre du bas mobile
+
+- **Symptôme** : sur téléphone, dans l'ERP, la fiche commande ouverte n'affiche pas les boutons de clôture (Livrée, Annulée…) ; seule leur bordure dépasse au-dessus de la barre de navigation.
+- **Cause racine** : `OrderDetailModal` était rendue dans `<main>`, qui porte `relative z-10` (`adminUi.main`). Ce conteneur crée un contexte d'empilement : le `z-[70]` de la modale ne compte qu'à l'intérieur, et l'ensemble reste sous la barre `BottomNav` (`fixed z-50`).
+- **Résolution** : rendu par `createPortal(…, document.body)`, comme `TrocVoucher`.
+- **Prévention** : toute surcouche plein écran de l'ERP (`fixed inset-0`) passe par un portail vers `body`. 10 autres surcouches de `components/admin` n'en ont pas encore ; les migrer, ou fournir un composant de modale partagé qui l'impose.
+- **Leçon** : un `z-index` élevé ne sert à rien si un ancêtre crée un contexte d'empilement. Vérifier les ancêtres (`z-*` positionné, `transform`, `filter`, `opacity`) avant de monter le `z-index`.

@@ -562,3 +562,19 @@
 
 - SSH du VPS revenu. Message « bon BON-1794932672 revu » envoyé via WAHA (`trigenys-test`, groupe « Xeption app test », mention `23797686684@c.us`) : HTTP 201.
 - Reste : push + PR de `fix/troc-status-history-rls` sur accord ; PR #63 puis #64 à fusionner.
+
+## 2026-11-24 16:37 — Prix d'occasion du troc : PR #70 fusionnée et déployée
+
+- PR #70 fusionnée dans main (1d4bfae). `market-price-intel` déployée depuis main avec les options du projet.
+- Contenu : collecte d'occasion réparée, nouvelle source CoinAfrique (`_shared/coinAfriqueSource.js`), titres collés (« s20fe ») acceptés, repli `referencePrice` sur la référence d'occasion, champ `referenceKind`. Dans l'ERP, « À estimer » remplace « 0/100 » quand le blocage est `no_base_price`.
+- Test réel du Galaxy S20 FE (CM, forceRefresh) : `referencePrice` 115 000, `referenceKind` used, 82 annonces. Un premier essai donnait 0, parce que CoinAfrique répondait 503 vers 16:15 sur tout le site, page d'accueil comprise. Le site est revenu à 16:35.
+- Si CoinAfrique tombe, la fonction renvoie une liste vide sans planter. Le dossier passe alors en « À estimer ». Contournement staff : ajouter le modèle à `trade_in_models`.
+- Le dossier TRC-1795531983, déjà enregistré à 0, n'est pas recalculé tout seul. Il faut relancer l'évaluation ou l'estimer en boutique.
+- Restent : alerte quand `market_used_offers` est périmée (le workflow de rendu passe sous Node 24, le secret `DATABASE_URL` n'est pas vérifié) ; nettoyage des worktrees orphelins ; 7 tests jsdom en échec, antérieurs à ce travail.
+
+## 2026-11-25 15:20 — Fiche commande mobile : boutons masqués ; S20 FE
+
+- Branche `fix/order-modal-mobile-actions` (depuis main 1d4bfae), non commitée : `OrderDetailModal` est rendue dans `body` par un portail. Avant, `<main>` (z-10) la plaçait sous la barre du bas (z-50). Entrée ajoutée dans ERRORS_LOG. `vite build` OK ; tests : mêmes 7 fichiers jsdom en échec qu'avant. Pas encore vérifié sur un vrai téléphone.
+- Suite possible : 10 autres surcouches `fixed inset-0` de `components/admin` sans portail.
+- S20 FE : absent de `trade_in_models` et de `phone_releases`. Le boss le vend 85 000, ce qui donne une base de 85 000, soit un bon d'achat d'environ 43 350 au maximum (coefficient « high » 0,85). L'ajout au catalogue attend l'accord d'Anjl.
+- Les entrées de PASSATION de cette session sont dans ce fichier (mapping « xeption rapport » dans `.claude/sessions.json` du worktree).

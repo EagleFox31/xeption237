@@ -958,3 +958,11 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
 - **Résolution** : rendu par `createPortal(…, document.body)`, comme `TrocVoucher`.
 - **Prévention** : toute surcouche plein écran de l'ERP (`fixed inset-0`) passe par un portail vers `body`. 10 autres surcouches de `components/admin` n'en ont pas encore ; les migrer, ou fournir un composant de modale partagé qui l'impose.
 - **Leçon** : un `z-index` élevé ne sert à rien si un ancêtre crée un contexte d'empilement. Vérifier les ancêtres (`z-*` positionné, `transform`, `filter`, `opacity`) avant de monter le `z-index`.
+
+## 2026-11-26 — Cloudflare Pages : `_redirects` passe avant les fichiers
+
+- **Symptôme** : en test local (`wrangler pages dev`), la règle `/* /spa.html 200` renvoyait aussi `/`, les pages pré-rendues et les assets vers le shell, et `/spa.html` était redirigé (308) vers `/spa`.
+- **Cause racine** : supposé que Pages applique `_redirects` après les fichiers, comme le fourre-tout de `vercel.json`. Sur Pages, les règles passent avant les fichiers ; Pages ne relaie pas non plus vers un autre domaine.
+- **Résolution** : Worker avec fichiers statiques (`wrangler.jsonc`, `cloudflare/worker.js`) : fichiers servis d'abord, code exécuté seulement sans fichier. Parité testée (`tests/cloudflare-miniapp-proxy.test.ts`).
+- **Prévention** : `docs/engineering/HEBERGEMENT.md` documente la parité Vercel/Cloudflare ; tout portage d'hébergement se teste en local (`wrangler dev`) sur `/`, une page pré-rendue, un asset, un asset absent et une route SPA avant déploiement.
+- **Leçon** : l'ordre de précédence règles/fichiers diffère d'un hébergeur à l'autre ; le vérifier dans la doc et en local, jamais par analogie.

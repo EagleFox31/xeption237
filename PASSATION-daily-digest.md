@@ -587,3 +587,124 @@
 - Cadrage écrit : `docs/plans/PLAN_APP_ANDROID_STAFF.md` sur la branche `docs/plan-app-android-staff` (depuis main), **non commité**.
 - Prochaine étape : réponses aux questions ouvertes du plan (imprimante, USSD, distribution), puis réalisation V1 dans une session dédiée.
 - Toujours en attente d'accord : S20 FE dans `trade_in_models` à 85 000.
+
+## 2026-11-25 17:31 — Licences SDK acceptées, catalogue WhatsApp
+
+- PR #72 (cadrage app Android) fusionnée sur main (953b976).
+- Anjl a accepté lui-même les licences SDK et lance l'installation de platform-tools, android-36 et build-tools 36.0.0. La session V1 (local_4646f98a) est prévenue : elle construit l'APK une fois le SDK présent. Commit, PR et migration V1 restent soumis à son accord.
+- Anjl a envoyé un nouveau catalogue dans le groupe WhatsApp « Xeption app test ». Aucun code ne lit les fichiers catalogue de ce groupe (le webhook WhatsApp ne traite que les rapports de caisse). L'import reste manuel (scripts/product-ingestion-funnel.mjs). Fichier à récupérer auprès d'Anjl.
+- Toujours en attente d'accord : S20 FE dans trade_in_models à 85 000.
+
+## 2026-11-25 17:38 — Import de la grille de prix WhatsApp (rapport seul)
+
+- Catalogue du 25/11 récupéré dans le groupe « Xeption app test » via WAHA : 3 messages texte (Pixel, iPhone non scellés sauf 17 Pro Max, Samsung neufs scellés).
+- Outil réutilisable, branche feat/import-grille-prix-whatsapp, non commité : scripts/lib/priceListText.mjs (module pur), scripts/import-price-list.mjs (rapport par défaut, écriture seulement avec --apply), tests/price-list-text.test.ts (15 tests verts, à ajouter avec git add -f).
+- Garde-fous : jamais d'écriture sur un doublon de la grille, sur plusieurs fiches pour une même clé ni sur un état différent (neuf ≠ non scellé). Update conditionné à l'ancien prix.
+- Rapport en lecture seule : 28 prix à mettre à jour, 2 déjà justes, 17 ambigus, 53 modèles absents du site (non créés). Rien écrit en base.
+- Bug corrigé par le test : \b ne délimite pas « scellé » en JS (é hors classe mot).
+- En attente d'Anjl : accord pour --apply (28 prix), choix des doublons Pixel 5/6A/7/7A, création ou non des 53 fiches absentes.
+
+## 2026-11-25 17:39 — APK V1 bloqué : JDK absent
+
+- Session V1 (local_4646f98a) : seul un JRE Temurin 21 est présent, pas de javac, donc Gradle ne compile pas. dist/ déjà synchronisé.
+- Demandé à Anjl : winget install EclipseAdoptium.Temurin.21.JDK, puis prévenir V1 pour relancer le build.
+- Import grille : toujours en attente de son accord pour --apply (28 prix) et de ses choix sur les doublons.
+
+## 2026-11-25 17:45 — Grille de prix appliquée en base
+
+- Accord d Anjl (« Oui, applique ») : import-price-list.mjs --apply sur le catalogue du 25/11 : 28 / 28 prix mis à jour (products.price + updated_at, garde sur l ancien prix).
+- Relance en rapport seul : 0 à mettre à jour, 30 au bon prix (rejouable sans écriture).
+- Le script compte désormais les lignes réellement écrites (rowCount).
+- Toujours en attente : 17 ambigus (doublons Pixel 5/6A/7/7A, états différents, Flip6), 53 fiches absentes ; commit/PR de l outil (branche feat/import-grille-prix-whatsapp, test à git add -f) ; JDK 21 pour l APK V1.
+
+## 2026-11-25 17:49 — Doublons Pixel : question posée au boss
+
+- À la demande d Anjl, message envoyé dans « Xeption app test » avec mention du boss (auteur « Xeption ») : quel prix retenir pour Pixel 7 / 7A / 6A / 5 128 Go (deux prix chacun dans le catalogue). HTTP 201.
+- Prochaine étape : lire sa réponse dans le groupe, appliquer les prix retenus (accord Anjl), puis traiter les 3 autres groupes d ambigus et les 53 fiches absentes.
+
+## 2026-11-25 18:11 — Flip6 dédoublonné
+
+- Accord d Anjl : garder la fiche dont le nom colle à la grille WhatsApp (« Flip6(512/12) »).
+- Gardée : « Samsung Galaxy Z Flip6 512 Go » (02046144…), prix 310 000 → 340 000.
+- Dépubliées (is_published=false, pas supprimées, réversible) : « … Scellé SIM+eSIM (Korea) » (26c50593…, 310 000) et « Samsung Galaxy Z Flip6 » sans stockage (d52fdf81…, 520 000).
+- Reste : doublons Pixel (question au boss en attente), variantes 17 Pro Max / A57, 4 fiches non scellées vs grille neuve, 53 absents, commit de l outil.
+
+## 2026-11-25 19:00 — Doublons Pixel tranchés par le boss
+
+- Réponse du boss dans le groupe (17:47) : « C est exactement ça » → 1er prix = neuf scellé, 2e = non scellé.
+- Fiches neuves mises à jour : Pixel 7 128 Go 110 000 → 135 000 ; Pixel 7a 128 Go 100 000 → 125 000 ; Pixel 6A 128 Go déjà à 90 000.
+- Pas de fiche non scellée pour Pixel 7/7A/6A ni de fiche Pixel 5 : prix non scellés (115 000 / 115 000 / 85 000 / 75 000) non utilisés.
+- Incohérence à signaler : Pixel 7 256 Go (120 000) moins cher que le 128 Go (135 000) ; absent de la grille.
+
+## 2026-11-25 19:04 — Pixel 7 256 Go réaligné
+
+- Accord d Anjl : Pixel 7 256 Go 120 000 → 145 000 (128 Go à 135 000 + écart de 10 000 qui existait avant la grille). Prix déduit, pas donné par le boss.
+
+## 2026-11-25 21:12 — Outil d import de grille en PR
+
+- Commit c8e00c3 sur feat/import-grille-prix-whatsapp, PR https://github.com/EagleFox31/xeption237/pull/73 (tests 15/15).
+- Restent à trancher (boss) : variantes sans fiche (17 Pro Max 256 eSIM/2 SIM, A57 256 8/12 Go), 4 fiches non scellées face à un prix neuf (Pixel 9 256, Pixel 6 Pro 256, S25 Edge 256, S23 Ultra 512), 53 modèles absents, fiches non scellées Pixel 7/7A/6A + Pixel 5.
+- Autres en attente : JDK 21 pour l APK V1 (Anjl), S20 FE trade_in_models 85 000, overlays admin en portail, 7 tests jsdom, audit doublons marques Samsung.
+
+## 2026-11-25 21:21 — SITE HORS LIGNE : compte Vercel en pause
+
+- www.xeptionetwork.shop et xeption237.vercel.app répondent 402 DEPLOYMENT_DISABLED depuis le 25/11 ~16:11 UTC. Check Vercel de la PR #73 : « Account is blocked ».
+- Cause (mails Vercel des 24 et 25/11) : équipe Hobby eaglefox31s-projects à 100 % du quota gratuit « Fluid Active CPU » (4 h). Reprise automatique annoncée le 25/12/2026, sinon passage payant (exclu).
+- Le dépôt xeption237 n a aucune fonction serveur (pas d api/ ni middleware ; vercel.json = rewrites seulement) : la consommation CPU vient probablement d un autre projet de l équipe. Page usage du dashboard Vercel à consulter (le jeton CLI local est expiré : 403).
+- Piste gratuite : servir le build statique ailleurs (VPS Caddy ou Cloudflare Pages) et basculer le DNS. Rien de fait sans accord.
+
+## 2026-11-25 21:37 — Inventaire Vercel avant migration
+
+- Fonctions Vercel : aucune (pas d api/, middleware ni edge). Les fonctions serveur sont sur Supabase (non touchées par la pause) et le Worker Cloudflare de la mini-app.
+- Variables : seules des VITE_* (publiques, figées dans le bundle au build). Présentes dans .env local : SUPABASE_URL/ANON_KEY, ENABLE_TROC_AI, GTM_ID, SUPER_ADMIN_EMAILS. Absentes en local (valeur seulement côté Vercel, à récupérer dans Settings > Environment Variables) : VITE_GOOGLE_REVIEW_URL (sans elle : pas de lien avis Google), VITE_ERP_MODULES_OFF (sans elle : tous les modules ERP actifs), VITE_TELEGRAM_MINIAPP_LINK (défaut t.me/Xeption_bot?startapp).
+- Jeton CLI Vercel local expiré (403) : lecture impossible depuis ici.
+
+## 2026-11-26 09:05 — Capacité du VPS pour héberger le site
+
+- Build statique : environ 28 Mo (dist). Servi par Caddy, coût RAM/CPU quasi nul ; le build se fait en local, pas sur le VPS.
+- SSH VPS : connexion réinitialisée après la bannière (2 essais, 26/11), mesure en direct impossible. Ne pas boucler : peut-être une limite anti-bruteforce.
+- Recommandation donnée : Cloudflare Pages (gratuit, CDN, pas de quota CPU, les 3 rewrites mini-app passent en _redirects) plutôt que le VPS ; VPS possible en secours.
+- En attente : choix d Anjl + les 3 valeurs VITE_* (GOOGLE_REVIEW_URL, ERP_MODULES_OFF, TELEGRAM_MINIAPP_LINK). Rien modifié.
+
+## 2026-11-26 09:14 — Hébergement Cloudflare (Worker + fichiers statiques)
+
+- Branche `feat/hebergement-cloudflare-pages` (suit origin/main : pousser avec `-u` vers sa propre branche). Rien commité.
+- Créés : `wrangler.jsonc`, `cloudflare/worker.js`, `cloudflare/miniappProxy.js`, `tests/cloudflare-miniapp-proxy.test.ts` (20/20), `docs/engineering/HEBERGEMENT.md`, entrée ERRORS_LOG ; `.gitignore` += `.wrangler/`. `vercel.json` inchangé.
+- Pages abandonné : `_redirects` passe avant les fichiers. Worker testé en local (wrangler dev) : pages, assets, 404, shell SPA, relais mini-app OK.
+- DNS chez Hostinger (dns-parking.com) : un Worker sur www exige la zone sur Cloudflare (changer les serveurs de noms, recopier MX/TXT avant). En attente du choix d'Anjl.
+- En attente aussi : `npx vercel env pull .env.vercel --environment=production` lancé par Anjl (variables VITE_* pour le build).
+
+## 2026-11-26 09:27 — Export des variables Vercel (tous projets)
+
+- Script `C:\Users\lawry\.claude\scripts\export-vercel-env.mjs` (jeton de la CLI Vercel, API REST, aucune valeur affichée, rejouable). Sortie : `C:\Users\lawry\vercel-env-backup\<équipe>\<projet>.<env>.env`, hors de tout dépôt.
+- Résultat : 65 variables, dont 20 « sensitive » non récupérables (lignes commentées), sur les projets de l'équipe eaglefox31s-projects.
+- xeption237 prod : VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_ERP_MODULES_OFF, VITE_GTM_ID, VITE_TRIGENYS_STORAGE_ENABLED ; INDEXNOW_KEY sensible. VITE_GOOGLE_REVIEW_URL et VITE_TELEGRAM_MINIAPP_LINK absentes de Vercel.
+- Prochaine étape : choix DNS (serveurs de noms Cloudflare ou CNAME www), puis build + wrangler deploy sur accord.
+
+## 2026-11-26 09:36 — Bascule DNS vers Cloudflare (en cours)
+
+- DNS Hostinger relevé : CNAME www → cname.vercel-dns.com, A @ → 76.76.21.21, TXT @ google-site-verification. Aucun MX.
+- Anjl a choisi : serveurs de noms chez Cloudflare (le renouvellement du domaine reste chez Hostinger). Anjl connecté à Cloudflare et Vercel dans Chrome.
+- .gitignore : ligne `.env*` ajoutée par vercel link retirée (masquait .env.example) ; .vercel gardé.
+- Étapes : ajouter la zone sur Cloudflare (garder le TXT), changer les NS chez Hostinger (accord), build avec VITE_* de prod (ERP_MODULES_OFF, TRIGENYS_STORAGE_ENABLED absents du .env local, à prendre dans .env.vercel), wrangler deploy + custom domains www et apex (accord). Rien commité.
+
+## 2026-11-26 09:38 — Zone Cloudflare créée (plan Free), NS à changer
+
+- Zone xeptionetwork.shop ajoutée sur Cloudflare (compte « Default account »), plan **Free**.
+- Enregistrements importés : A @ → 76.76.21.21 et CNAME www → cname.vercel-dns.com (proxied, à remplacer par les custom domains du Worker), TXT google-site-verification (gardé).
+- Serveurs de noms Cloudflare attribués : lorna.ns.cloudflare.com, pablo.ns.cloudflare.com (remplacent ns1/ns2.dns-parking.com chez Hostinger). Changement chez Hostinger en attente de l'accord d'Anjl. Vérifier DNSSEC désactivé chez Hostinger.
+
+## 2026-11-26 09:46 — NS changés chez Hostinger, build prêt
+
+- Hostinger : serveurs de noms remplacés par lorna/pablo.ns.cloudflare.com (accord d'Anjl). DNSSEC déjà désactivé. Propagation jusqu'à 24 h.
+- `.env.production.local` (ignoré par git) : VITE_* de prod copiées de .env.vercel. `npm run build` OK (253 routes pré-rendues, ping IndexNow sauté faute de clé).
+- wrangler connecté au même compte que la zone (28007ba3…). `wrangler deploy --dry-run` OK (710 fichiers).
+- Prochaine étape : `npx wrangler deploy` (accord requis), puis custom domains www + apex sur le Worker (remplacer A/CNAME Vercel dans la zone). Rien commité.
+
+## 2026-11-26 09:52 — Worker xeption237 déployé, domaines branchés
+
+- `wrangler deploy` (accord d'Anjl) : version 65f48260…, custom domains www.xeptionetwork.shop + xeptionetwork.shop déclarés dans `routes` de wrangler.jsonc.
+- Zone Cloudflare : A et CNAME Vercel supprimés (erreur 100117 sinon) ; reste le TXT google-site-verification.
+- Test local `wrangler dev` : / 200, /about 200, /shop 200, /product/* 200 (spa), /robots.txt 200, asset absent 404, /staff 200 (relais).
+- Au moment du déploiement, le DNS public renvoie encore ns1/ns2.dns-parking.com → le site répond toujours 402 (Vercel). Il basculera seul à la propagation (≤ 24 h), zone « pending » jusque-là.
+- Rien commité. Restant : vérifier en prod après propagation, commit + PR (accord), fermer l'onglet Chrome.

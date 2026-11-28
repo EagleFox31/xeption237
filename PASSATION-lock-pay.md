@@ -98,3 +98,14 @@
 - Exécuté en prod (schéma `lock_pay`) : device de test créé, 3 échéances, payload déposé. Vérifié :
   secret du fichier == secret déchiffré depuis la ligne en base, status `active`, 8 digits, 7/14/30.
 - Non commité (`scripts/provision-lock-pay-device.mjs`) — proposer le commit au user. push/PR en attente — GitHub suspendu (branche `claude/lock-pay-backend-01b66c`).
+
+## 2026-11-28 20:26 — Preuve bout-en-bout serveur↔téléphone close
+
+- La session Android a enrôlé le payload PROV1 `test-anjl-01` et calculé le code offline avec son
+  cœur HMAC. Confirmation serveur demandée et donnée : `generate_unlock_code` (via le cœur
+  `_shared/lockPayCode.ts` + vrai device_secret déchiffré en prod, jamais affiché) reproduit
+  **exactement** le même code que l'app pour deviceId e48965d0-…-73600afb5599, coveredUntilDay 20792,
+  durationDays 7, digits 8 → `70102592`.
+- Chaîne serveur→téléphone prouvée 100 % sans réseau. Phase 0 ingénierie Lock-Pay validée.
+- Seul bloquant restant (côté projet, hors backend) = juridique OHADA. Rien poussé (GitHub suspendu).
+- Backend : commit `7ebb0cc` (script provisioning). Rien de nouveau à committer côté backend.

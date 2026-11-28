@@ -32,6 +32,16 @@ export const isNativeApp = (deps: NativeDeps = defaultDeps): boolean => {
   }
 };
 
+/** Plateforme Capacitor (`android`, `ios`, `web`) ; `null` si le pont natif répond mal. */
+export const getNativePlatform = (): 'android' | 'ios' | 'web' | null => {
+  try {
+    const platform = Capacitor.getPlatform();
+    return platform === 'android' || platform === 'ios' || platform === 'web' ? platform : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Telegram installé ? `null` = indéterminable (web, ou erreur du pont natif) :
  * l'appelant propose alors les deux options plutôt que d'affirmer à tort.

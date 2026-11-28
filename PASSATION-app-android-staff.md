@@ -56,3 +56,48 @@
 - `VITE_TELEGRAM_STAFF_GROUP_INVITE_LINK` renseigné dans le `.env` du worktree et du checkout principal (gitignorés, jamais commités) ; format validé par `utils/staffAppOnboarding.ts`.
 - APK reconstruit (`npm run android:apk`, BUILD SUCCESSFUL en 1 min 13 s, démon arrêté) : `android/app/build/outputs/apk/debug/app-debug.apk`, 33,6 Mo, lien présent dans le bundle.
 - Restent : merge de la PR #75 par Anjl, test de l'APK sur téléphone (connexion hCaptcha sur `https://localhost`).
+
+## 2026-11-28 17:01 — APK partagé en pré-release GitHub
+
+- Pré-release privée `staff-app-v1-debug` sur EagleFox31/xeption237, asset `app-debug.apk` (33 625 014 octets, lien du groupe staff inclus).
+- Notify (WAHA Core) et le connecteur Drive (10 Mo max) ne peuvent pas envoyer l APK ; jeton du bot Telegram illisible (secret Supabase).
+- Release privée exprès : l APK contient le lien d invitation du groupe staff.
+- Reste : merge de la PR #75 par Anjl, test sur téléphone.
+
+## 2026-11-28 17:17 — Enrôlement OTP : plan validé, migration en cours
+
+- Plan validé par Anjl : notes partagées `plan-enrolement-app-staff.md` (dossier side-session-notes de local_4e5059b1).
+- Choix par défaut retenus : changement de boutique seulement signalé (staff.store_id intact) ; deviceId en localStorage (pas de nouvelle dépendance).
+- En cours : migration `staff_app_enrollment` (OTP hashés + appareils + heartbeat), non appliquée.
+- Ensuite : Edge Functions staff-enroll-start/verify/complete, activation whatsapp-direct xeption sur notify (VPS, accord requis), écrans app.
+
+## 2026-11-28 18:00 — Enrôlement OTP : code complet, rien déployé
+
+- **En prod, PAS dans git** : migration `supabase/migrations/20261128_003_staff_app_enrollment.sql` (appliquée via `db:apply`, vérifiée `db:verify`/`db:inventory`) — tables `staff_enrollment_otps`, `staff_app_devices`, RPC `my_app_heartbeat`. À committer.
+- Écrit, non déployé, non commité :
+  - Edge Functions `staff-enroll-start` / `staff-enroll-verify` / `staff-enroll-complete` + `_shared/staffEnrollment.ts` (logique pure) + `_shared/staffEnrollmentDb.ts` ; 2 scopes ajoutés dans `_shared/rateLimit.ts`.
+  - App : `utils/staffEnrollment.ts`, `services/staffEnrollmentService.ts`, `hooks/admin/useStaffEnrollment.ts`, `components/admin/staffApp/StaffEnrollment*.tsx`, `getNativePlatform` dans `services/nativeBridge.ts`, branchement dans `pages/AdminPage.tsx` (natif seulement ; navigateur inchangé).
+  - Tests (`git add -f`) : `tests/staff-enrollment.test.ts`, `tests/staff-enrollment-app.test.ts`, `tests/features/staffEnrollment.feature.test.ts`. Suite complète : 90 fichiers / 1075 tests verts.
+- Comportement app : splash X → nom + numéro → code WhatsApp → boutique → tuto 4 écrans → accueil Telegram existant. Relance : session mémorisée. Déconnexion/expiration : nouveau code. Heartbeat `false` (appareil retiré/inconnu) → réenrôlement. Repli « email et mot de passe » conservé (enregistre l'appareil sans boutique).
+- Splash : logo `public/brand/xeption-mark.png` animé en CSS (respecte prefers-reduced-motion).
+- **Feux verts nécessaires (Anjl)**, dans cet ordre :
+  1. VPS notify : activer whatsapp-direct pour `xeption` (`WHATSAPP_DIRECT_PROJECTS_JSON`, quotas 30/h, 3/h par destinataire).
+  2. Secret Supabase `STAFF_OTP_HMAC_KEY` (≥ 32 caractères aléatoires) ; option `STAFF_OTP_NOTIFY_URL` si pas l'URL staging par défaut.
+  3. Déployer les 3 fonctions : `npx supabase functions deploy <nom> --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+  4. Commit (nouvelle branche conseillée : la PR #75 est ouverte), puis nouvel APK + pré-release.
+- À signaler : deux migrations au préfixe `20261128_001` dans `schema_migrations` (autres sessions, fichiers absents de cette branche).
+
+## 2026-11-28 18:04 — Enrôlement : alerte direction sur écart de boutique, heartbeat vérifié
+
+- Réponse d'Anjl (point 1) appliquée : boutique déclarée ≠ `staff.store_id` → **alerte WhatsApp à la direction** (`direction` + `super_admin`, via `whatsapp-direct`), `staff.store_id` jamais modifié. Envoyée une fois par appareil et par boutique déclarée (`shouldAlertStoreMismatch`, dédoublonnage par destinataire), en `waitUntil`, sans bloquer l'enrôlement. Documenté dans `docs/engineering/NOTIFICATIONS.md` (`staff_app_store_mismatch`).
+- `buildWhatsappDirectEvent` prend désormais `dedupeKey` (l'id OTP reste identique : `staff-enroll:<otpId>`).
+- Heartbeat testé en prod dans une transaction annulée : appelant inconnu → `false`, `anon` → refus `42501` ; `staff_app_devices` vide (0 ligne).
+- Preuves : 75 tests enrôlement verts, suite complète 90/1075 verte avant ce lot, build Vite OK, `deno check` sans erreur sur les fichiers d'enrôlement (erreurs restantes : `rateLimit.ts` / `staffAuth.ts`, déjà présentes).
+- Toujours rien de déployé ni de commité ; mêmes feux verts en attente (voir entrée 18:00).
+
+## 2026-11-28 19:01 — GitHub suspendu : push/PR en attente
+
+- Le compte GitHub EagleFox31 est suspendu depuis le 2026-11-28 (gh « Bad credentials ») : push, PR et Actions sont impossibles.
+- Branche locale : `claude/dazzling-hodgkin-8d6259` (PR #75 déjà ouverte avant la suspension).
+- L'enrôlement OTP n'est pas commité (attend l'accord d'Anjl). Une fois commité, il reste en local : **push/PR en attente — GitHub suspendu**.
+- Ne pas relancer `gh auth`, ne pas contourner par un autre compte ou une autre forge. Les preuves restent locales (tests, build, deno check).

@@ -999,3 +999,11 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
 - **Résolution** : `buildToolsVersion = '36.0.0'` dans `android/variables.gradle`, appliqué à tous les modules Android depuis `android/build.gradle` ; tâche par défaut `:app:assembleDebug` dans `scripts/android-gradle.mjs` et `npm run android:apk`.
 - **Prévention** : la version de build-tools est déclarée, pas déduite ; le script ne construit que l'APK. Après `npx cap sync`, vérifier que `android/build.gradle` garde le bloc `subprojects`.
 - **Leçon** : sur une connexion lente, viser la tâche la plus étroite (`:module:tâche`) et épingler toute version d'outil qu'un plugin pourrait vouloir télécharger.
+
+## 2026-11-28 — Edge Function OTP : `crypto.getRandomValues` refusé par `deno check`
+
+- **Symptôme** : `deno check` → TS2740/TS2345 sur `crypto.getRandomValues(buffer)` avec un `Uint32Array` passé via un type générique injecté.
+- **Cause racine** : les types `lib.dom` de Deno 2 paramètrent `Uint32Array<ArrayBufferLike>` ; une signature injectée `(buf: Uint32Array) => Uint32Array` ne s'aligne pas.
+- **Classification** : typage d'une dépendance injectée trop proche de l'API native.
+- **Résolution** : injecter une source `() => number` (un entier 32 bits) au lieu d'un remplisseur de buffer ; tests mis à jour.
+- **Prévention** : `deno check` sur chaque nouvelle fonction avant livraison ; injecter des fonctions à types primitifs plutôt que des signatures d'API Web.

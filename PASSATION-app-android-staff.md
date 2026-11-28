@@ -101,3 +101,13 @@
 - Branche locale : `claude/dazzling-hodgkin-8d6259` (PR #75 déjà ouverte avant la suspension).
 - L'enrôlement OTP n'est pas commité (attend l'accord d'Anjl). Une fois commité, il reste en local : **push/PR en attente — GitHub suspendu**.
 - Ne pas relancer `gh auth`, ne pas contourner par un autre compte ou une autre forge. Les preuves restent locales (tests, build, deno check).
+
+## 2026-11-28 19:06 — Sauvegarde hors machine (GitHub suspendu)
+
+- Commit local `8820b93` sur la branche locale `feat/staff-app-enrollment` (depuis `claude/dazzling-hodgkin-8d6259`).
+- Bundle Git incrémental sur Drive : https://drive.google.com/file/d/1REd3t9eRDlg4cRrdf7HUSjfSTFI_wLzb/view (1,09 Mo, sha256 `2f7b08ed3b27a29b8c259ce43e22ccfe0c3f5be83d586fad2271a7d210e32365`).
+  Il exige les commits déjà présents dans un clone à jour de `main` / PR #75 (594abec, 70edeef, 23e51ca, b2dbc34).
+  Restauration : `git bundle verify <bundle>` puis `git fetch <bundle> feat/staff-app-enrollment:feat/staff-app-enrollment`.
+- Le bundle complet autonome (48 Mo, sha256 `40712091eb82360808837fc49397e5b222bbfb214dae64ca109a86ccf13fc72c`) dépasse la limite d'envoi Drive de 10 Mo : resté en local (scratchpad de session, non durable).
+- Push/PR en attente — GitHub suspendu (branche `feat/staff-app-enrollment`).
+- Toujours en attente du feu vert d'Anjl : whatsapp-direct (VPS), secret `STAFF_OTP_HMAC_KEY`, déploiement des 3 fonctions, nouvel APK.

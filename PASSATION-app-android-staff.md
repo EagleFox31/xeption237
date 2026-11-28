@@ -50,3 +50,9 @@
 - Ajout `android/.gitattributes` (gradlew en LF, bit exécutable posé).
 - Checks : `sync-project` vert ; `Vercel` rouge = « Account is blocked », identique sur `main` (hébergement passé sur Cloudflare, PR #74) — sans lien avec cette PR.
 - Prod et git alignés (migration incluse dans la PR). Restent : merge par Anjl, lien `VITE_TELEGRAM_STAFF_GROUP_INVITE_LINK`, test APK sur téléphone (hCaptcha).
+
+## 2026-11-28 14:12 — Lien du groupe staff branché, APK reconstruit
+
+- `VITE_TELEGRAM_STAFF_GROUP_INVITE_LINK` renseigné dans le `.env` du worktree et du checkout principal (gitignorés, jamais commités) ; format validé par `utils/staffAppOnboarding.ts`.
+- APK reconstruit (`npm run android:apk`, BUILD SUCCESSFUL en 1 min 13 s, démon arrêté) : `android/app/build/outputs/apk/debug/app-debug.apk`, 33,6 Mo, lien présent dans le bundle.
+- Restent : merge de la PR #75 par Anjl, test de l'APK sur téléphone (connexion hCaptcha sur `https://localhost`).

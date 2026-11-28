@@ -708,3 +708,16 @@
 - Test local `wrangler dev` : / 200, /about 200, /shop 200, /product/* 200 (spa), /robots.txt 200, asset absent 404, /staff 200 (relais).
 - Au moment du déploiement, le DNS public renvoie encore ns1/ns2.dns-parking.com → le site répond toujours 402 (Vercel). Il basculera seul à la propagation (≤ 24 h), zone « pending » jusque-là.
 - Rien commité. Restant : vérifier en prod après propagation, commit + PR (accord), fermer l'onglet Chrome.
+
+## 2026-11-28 13:14 — Bascule Cloudflare vérifiée en prod
+
+- NS publics = lorna/pablo.ns.cloudflare.com. www : / 200, /shop 200, /staff 200, /robots.txt 200, asset absent 404 ; apex / 200.
+- PR #74 (hébergement, commit bce7fb7) ouverte, fusionnable, non fusionnée ; cette entrée de passation n'est pas commitée.
+- PR #73 (import grille de prix WhatsApp) ouverte aussi. `public/sitemap.xml` régénéré par le build, non commité.
+- Portfolio / Insight : suivi dans la session portfolio-cloudflare (images copiées dans R2, reste adresses en base + déploiement VPS).
+- Prochaine étape : fusion de #74 sur accord d'Anjl.
+
+## 2026-11-28 13:15 — PR #74 fusionnée (accord d'Anjl)
+
+- Hébergement Cloudflare fusionné dans main. Prod inchangée (Worker déjà déployé, version 65f48260…).
+- Reste : PR #73 ouverte ; `public/sitemap.xml` régénéré, non commité.

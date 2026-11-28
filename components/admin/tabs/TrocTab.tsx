@@ -637,7 +637,7 @@ export const TrocTab: React.FC<TrocTabProps> = ({
                         <strong className="tabular-nums text-white">
                           {formatXaf(Number(pay.amount))} {pay.currency}
                         </strong>
-                        <PaymentStatusBadge status={pay.status} />
+                        <PaymentStatusBadge status={pay.status} reason={pay.failure_reason} />
                         <PaymentChannelBadge channel={pay.channel} />
                       </span>
                     )}
@@ -779,7 +779,7 @@ export const TrocTab: React.FC<TrocTabProps> = ({
                           <span className="text-white font-medium text-xs whitespace-nowrap tabular-nums">
                             {formatXaf(Number(pay.amount))} {pay.currency}
                           </span>
-                          <PaymentStatusBadge status={pay.status} />
+                          <PaymentStatusBadge status={pay.status} reason={pay.failure_reason} />
                         </div>
                       ) : (
                         <span className="text-white/40 text-xs">—</span>

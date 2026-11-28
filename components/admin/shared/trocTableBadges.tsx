@@ -62,13 +62,28 @@ export const TierBadge: React.FC<{ tier?: TrocPayment['tier'] | null }> = ({ tie
   );
 };
 
-export const PaymentStatusBadge: React.FC<{ status?: TrocPayment['status'] | null }> = ({ status }) => {
+export const PaymentStatusBadge: React.FC<{
+  status?: TrocPayment['status'] | null;
+  reason?: TrocPayment['failure_reason'];
+}> = ({ status, reason }) => {
   if (!status) return <span className="text-white/40 text-xs">—</span>;
   const cfg = TROC_PAYMENT_STATUS_CONFIG[status] ?? TROC_PAYMENT_STATUS_CONFIG.pending;
+  const showReason = status === 'failed' && typeof reason === 'string' && reason.trim().length > 0;
+  const reasonText = showReason ? reason!.trim() : undefined;
   return (
-    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs ${cfg.className}`}>
-      {cfg.icon}
-      {cfg.label}
+    <span className="inline-flex items-center gap-1.5">
+      <span
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs ${cfg.className}`}
+        title={reasonText}
+      >
+        {cfg.icon}
+        {cfg.label}
+      </span>
+      {reasonText && (
+        <span className="text-[10px] text-red-300/70 max-w-[140px] truncate" title={reasonText}>
+          {reasonText}
+        </span>
+      )}
     </span>
   );
 };

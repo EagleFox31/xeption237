@@ -13,6 +13,18 @@ export const mapCampayStatus = (raw: string): InternalPaymentStatus => {
   return 'pending';
 };
 
+/**
+ * Normalise le motif d'échec renvoyé par CamPay (champ `reason` de la réponse
+ * transaction / du webhook) : trim + plafond de longueur pour la colonne libre.
+ * Renvoie null si vide (pas de motif → on n'écrase pas).
+ */
+export const normalizeFailureReason = (raw: unknown): string | null => {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.length > 300 ? trimmed.slice(0, 300) : trimmed;
+};
+
 export const isOrderPaymentReference = (ref: string): boolean =>
   ref.startsWith('ORDPAY-');
 
@@ -203,6 +215,7 @@ export async function patchTrocPayment(
   campayRef: string,
   internalStatus: 'paid' | 'failed',
   fetchImpl: typeof fetch = fetch,
+  failureReason: string | null = null,
 ): Promise<boolean> {
   const updatePayload: Record<string, unknown> = {
     status: internalStatus,
@@ -210,6 +223,9 @@ export async function patchTrocPayment(
     updated_at: new Date().toISOString(),
   };
   if (internalStatus === 'paid') updatePayload.paid_at = new Date().toISOString();
+  if (internalStatus === 'failed') {
+    updatePayload.failure_reason = normalizeFailureReason(failureReason);
+  }
 
   const patchRes = await fetchWithTimeout(
     `${supabaseUrl}/rest/v1/troc_payments?reference=eq.${encodeURIComponent(reference)}`,

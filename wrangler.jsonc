@@ -1,0 +1,20 @@
+// Hébergement Cloudflare du site (fichiers statiques + cloudflare/worker.js).
+// Déploiement : `npm run build` puis `npx wrangler deploy`. Détails : docs/engineering/HEBERGEMENT.md.
+{
+  "name": "xeption237",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-10-01",
+  // Domaines servis par le Worker (zone xeptionetwork.shop gérée par Cloudflare).
+  "routes": [
+    { "pattern": "www.xeptionetwork.shop", "custom_domain": true },
+    { "pattern": "xeptionetwork.shop", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Les URL canoniques (sitemap) sont sans barre finale : /about sert about/index.html sans redirection.
+    "html_handling": "drop-trailing-slash",
+    // Pas de fallback automatique : une URL sans fichier passe par le Worker (relais mini-app ou spa.html).
+    "not_found_handling": "none"
+  }
+}

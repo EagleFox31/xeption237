@@ -111,3 +111,11 @@
 - Le bundle complet autonome (48 Mo, sha256 `40712091eb82360808837fc49397e5b222bbfb214dae64ca109a86ccf13fc72c`) dépasse la limite d'envoi Drive de 10 Mo : resté en local (scratchpad de session, non durable).
 - Push/PR en attente — GitHub suspendu (branche `feat/staff-app-enrollment`).
 - Toujours en attente du feu vert d'Anjl : whatsapp-direct (VPS), secret `STAFF_OTP_HMAC_KEY`, déploiement des 3 fonctions, nouvel APK.
+
+## 2026-11-28 19:56 — Activation de l'enrôlement par code WhatsApp
+
+- **Notify** (`trigenys-notify-staging-api`) : `xeption` ajouté à `WHATSAPP_DIRECT_PROJECTS_JSON` (30/h, 3/destinataire/h) par patch API des settings, sans redéploiement du code (la config live diverge de `main` : ne pas redéployer Notify depuis le dépôt). Secret `WHATSAPP_DIRECT_XEPTION_INGEST_KEY` posé. Version live `0a442d25-0971-47e7-91c7-56cfac59b918` ; rollback : `wrangler rollback b5386efb-f437-4230-a7c4-88c42c21f582`.
+- **Supabase** : secrets `STAFF_OTP_HMAC_KEY` et `XEPTION_WHATSAPP_DIRECT_INGEST_KEY` posés (valeurs jamais affichées).
+- **Déployé** (commit 023df59) : `staff-enroll-start`, `staff-enroll-verify`, `staff-enroll-complete`. Smoke test : start numéro inconnu → 202, verify faux code → 401, complete sans JWT → 401. Tests vitest enrôlement 75/75.
+- **APK** reconstruit (`android/app/build/outputs/apk/debug/app-debug.apk`, 33,5 Mo). Distribution à décider : l'ancien lien GitHub release / `qr-app-staff.png` est mort.
+- **Reste** : test réel avec un numéro staff (aucun OTP réel envoyé à ce jour) ; push/PR en attente — GitHub suspendu (branche `feat/staff-app-enrollment`).

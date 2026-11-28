@@ -119,3 +119,10 @@
 - **Déployé** (commit 023df59) : `staff-enroll-start`, `staff-enroll-verify`, `staff-enroll-complete`. Smoke test : start numéro inconnu → 202, verify faux code → 401, complete sans JWT → 401. Tests vitest enrôlement 75/75.
 - **APK** reconstruit (`android/app/build/outputs/apk/debug/app-debug.apk`, 33,5 Mo). Distribution à décider : l'ancien lien GitHub release / `qr-app-staff.png` est mort.
 - **Reste** : test réel avec un numéro staff (aucun OTP réel envoyé à ce jour) ; push/PR en attente — GitHub suspendu (branche `feat/staff-app-enrollment`).
+
+## 2026-11-28 19:58 — Distribution de l'APK staff via R2
+
+- Bucket Cloudflare R2 `xeption-staff-app` (compte Trigenys), accès public r2.dev activé ; l'APK est sous un chemin aléatoire de 32 hex (`<clé>/xeption-staff.apk`), la racine ne liste rien (404). Lien complet volontairement hors dépôt : il est encodé dans `qr-app-staff.png` (non versionné) et visible dans le dashboard R2.
+- Téléchargement vérifié : 200, sha256 identique à l'APK local (`148c0f31…29b2`).
+- Nouvelle version de l'APK : téléverser sous une nouvelle clé (ou écraser la même pour garder le QR) avec `wrangler r2 object put … --remote --content-type application/vnd.android.package-archive`.
+- Pour couper l'accès : `wrangler r2 bucket dev-url disable xeption-staff-app`.

@@ -56,3 +56,45 @@
 - Le code en clair n'est jamais loggé (test dédié). Erreurs endpoint mappées en messages FR. Durées dérivées de `DEFAULT_ALLOWED_DURATIONS` (jamais hardcodé).
 - Tests : `tests/telegram-lockpay.test.ts` (16 verts) + régression `lock-pay-code`/`lock-pay-secret` (22 verts). UTF-8 propre.
 - NON déployé / NON commité. Pour activer en prod (accord requis) : ajouter le secret `LOCK_PAY_OPERATOR_SECRET` à la fonction `telegram-bot-entry`, puis redéployer `telegram-bot-entry` (`--no-verify-jwt --use-api --workdir .`). Aucune migration (pas de changement de schéma). `tests/` gitignoré → `git add -f` au commit.
+
+## 2026-11-28 16:42 — Bot Lock-Pay commité + poussé (PR #76)
+- Commit `3fd9280` (`feat(lock-pay): commande bot de génération de code de déblocage`) poussé sur `claude/lock-pay-backend-01b66c` → met à jour la **PR #76**.
+- Module `_shared/telegramLockPay.ts` + branchement routeur dans `telegram-bot-entry/index.ts` + `tests/telegram-lockpay.test.ts` (ajouté via `git add -f`).
+- **Reste pour activer en prod (accord requis)** : poser le secret `LOCK_PAY_OPERATOR_SECRET` sur la fonction `telegram-bot-entry`, puis redéployer cette fonction (`--no-verify-jwt --use-api --workdir .`). Aucune migration.
+
+## 2026-11-28 16:50 — Déploiement prod demandé (GO Anjl) — bloqué sur redeploy bot
+- GO d'Anjl relayé pour déployer le backend Lock-Pay en prod (edge functions Supabase, indépendant de GitHub suspendu).
+- **Migration** : `20261128_001_lock_pay_schema.sql` déjà **APPLIQUÉE** (`db:status`).
+- **Secrets** `LOCK_PAY_OPERATOR_SECRET` + `LOCK_PAY_SECRET_KEY` déjà **posés** (28/11 13:08). Pas de régénération.
+- **Redeploy `telegram-bot-entry`** : **non fait** — bloqué par le classifieur auto-mode (action sortante prod). En attente du feu vert explicite du user. Commande : `npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+- Prochaine étape = lancer ce redeploy après OK user, puis smoke test bot.
+
+## 2026-11-28 16:58 — telegram-bot-entry redéployé en prod (OK user)
+- Feu vert user confirmé dans la session. Redeploy lancé : 1er essai HTTP 409 (déploiement concurrent transitoire), 2e essai OK.
+- Sortie : `Deployed Functions on project tawnusmfyvugqczaydat: telegram-bot-entry`.
+- Backend Lock-Pay désormais **entièrement en prod** : migration appliquée + secrets posés + `generate_unlock_code` déployé (14:09) + `telegram-bot-entry` avec la commande Lock-Pay (16:58).
+- Reste côté produit (non bloquant) : build APK Android contre `LOCK_PAY_OPERATOR_SECRET`, tranche 3 rachat boutique staff. Smoke test bout-en-bout du bot = à faire via Telegram (menu Direction → Lock-Pay).
+
+## 2026-11-28 17:05 — Constat : pas de chemin de provisioning (bloquant test codes)
+- Demande (Anjl, via parent) : tester de vrais codes sur un tel de test → besoin du payload `LOCKPAY-PROV1|{deviceId}|{deviceSecret}|{digits}|{durationsCsv}`.
+- **Chemin inexistant** : seule fonction = `generate_unlock_code` ; aucun PROV1/enroll/provisioning dans `supabase/functions/` ni `scripts/`.
+- `device_secret` = `randomBytes(32).toString('base64url')`, stocké chiffré (AES-256-GCM), déchiffré seulement dans `generate_unlock_code`. Jamais ressorti en clair.
+- Alignement HMAC confirmé : clé = octets UTF-8 de la chaîne base64url du secret (pas les 32 octets bruts) — backend = app.
+- **Pièce à construire** : script local `scripts/provision-lock-pay-device.mjs` (crée appareil test + chiffre secret en base + dépose payload PROV1 dans le dossier de notes partagé). PAS une edge function. En attente d'accord user.
+
+## 2026-11-28 19:42 — Provisioning appareil de test (code offline)
+
+- Ajout `scripts/provision-lock-pay-device.mjs` : script **local** (pas d'edge function) qui crée un
+  appareil de test fictif dans `lock_pay.device`, chiffre son `device_secret` (AES-256-GCM, clé
+  `LOCK_PAY_SECRET_KEY` hors base) et dépose le payload d'enrôlement
+  `LOCKPAY-PROV1|{deviceId}|{deviceSecret}|8|7,14,30` dans un fichier local (dossier de notes de
+  session). Le secret en clair n'est jamais affiché ni journalisé ni envoyé sur le réseau.
+- `id` de `lock_pay.device` = **uuid** (`gen_random_uuid()`), lookup `generate_unlock_code` par `.eq('id', deviceId)` :
+  le `deviceId` du payload = l'uuid généré ; le label humain `test-anjl-01` est porté par `customer_ref`.
+- Idempotent : purge par `customer_ref` (CASCADE sur installments/unlock_code/payment) puis recrée avec
+  secret frais. Enfants `lock_pay.*` confirmés `ON DELETE CASCADE`.
+- Clé HMAC = octets UTF-8 de la **chaîne base64url** du secret (pas les 32 octets décodés) — aligné
+  backend `_shared/lockPayCode.ts`. Le payload transporte la chaîne base64url verbatim.
+- Exécuté en prod (schéma `lock_pay`) : device de test créé, 3 échéances, payload déposé. Vérifié :
+  secret du fichier == secret déchiffré depuis la ligne en base, status `active`, 8 digits, 7/14/30.
+- Non commité (`scripts/provision-lock-pay-device.mjs`) — proposer le commit au user. push/PR en attente — GitHub suspendu (branche `claude/lock-pay-backend-01b66c`).

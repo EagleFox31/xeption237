@@ -42,3 +42,11 @@
 - Droits vérifiés (lecture seule) : SECURITY DEFINER, EXECUTE pour `authenticated` et `service_role`, **pas** `anon` ; absente des alertes « anon sans garde » de `db:inventory`.
 - ⚠ Prod en avance sur git : la migration et tout le code de l'app staff ne sont **pas commités** (branche `claude/dazzling-hodgkin-8d6259`). Prochaine étape : commit + PR sur accord d'Anjl (`git add -f tests/unit/staffAppOnboarding.test.ts` ; exclure `.env`, `vitest.config.ts`, `tests/setup.ts`).
 - Restent : valeur de `VITE_TELEGRAM_STAFF_GROUP_INVITE_LINK`, test de l'APK sur téléphone (hCaptcha sur `https://localhost`).
+
+## 2026-11-28 14:05 — Commit + PR #75
+
+- Commit `5cc76c1` (rebasé sur `main` @ `bbdd15c`, conflit `ERRORS_LOG.md` résolu en gardant les deux blocs), poussé sur `claude/dazzling-hodgkin-8d6259`. PR : https://github.com/EagleFox31/xeption237/pull/75.
+- Preuves après rebase : vitest 87 fichiers / 1005 tests verts, `vite build` OK, tsc propre sur les fichiers touchés.
+- Ajout `android/.gitattributes` (gradlew en LF, bit exécutable posé).
+- Checks : `sync-project` vert ; `Vercel` rouge = « Account is blocked », identique sur `main` (hébergement passé sur Cloudflare, PR #74) — sans lien avec cette PR.
+- Prod et git alignés (migration incluse dans la PR). Restent : merge par Anjl, lien `VITE_TELEGRAM_STAFF_GROUP_INVITE_LINK`, test APK sur téléphone (hCaptcha).

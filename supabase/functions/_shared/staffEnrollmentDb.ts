@@ -126,13 +126,18 @@ const NOTIFY_ERROR_CODES = new Set([
 ]);
 
 const NOTIFY_TIMEOUT_MS = 20_000;
+/**
+ * Clé propre à la route whatsapp-direct (côté Notify : `WHATSAPP_DIRECT_XEPTION_INGEST_KEY`).
+ * Distincte de `XEPTION_NOTIFY_INGEST_KEY` (routage des groupes) : Notify vérifie une clé par canal.
+ */
+export const WHATSAPP_DIRECT_KEY_ENV = 'XEPTION_WHATSAPP_DIRECT_INGEST_KEY';
 
 /** Envoie l'événement whatsapp-direct ; renvoie `null` si accepté (202), sinon un code sûr à journaliser. */
 export const sendWhatsappDirect = async (
   event: unknown,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string | null> => {
-  const ingestKey = readEnv('XEPTION_NOTIFY_INGEST_KEY');
+  const ingestKey = readEnv(WHATSAPP_DIRECT_KEY_ENV);
   if (ingestKey.length < MIN_HMAC_KEY_LENGTH) return 'ingest_key_missing';
   const url = readEnv('STAFF_OTP_NOTIFY_URL') || DEFAULT_NOTIFY_DIRECT_URL;
   try {

@@ -85,6 +85,12 @@ import {
   handleDebtReply,
   type TelegramDebtDeps
 } from "../_shared/telegramDebtScreens.ts";
+import {
+  screenLockPayDevices as screenLockPayDevicesExt,
+  screenLockPayDevice as screenLockPayDeviceExt,
+  actionGenerateUnlockCode as actionGenerateUnlockCodeExt,
+  type LockPayDeps
+} from "../_shared/telegramLockPay.ts";
 import { handleDigestAckCallback } from "../_shared/telegramDigestAck.ts";
 import { handleOrderActionCallback, type OrderRpcAction } from "../_shared/telegramOrderActions.ts";
 
@@ -847,6 +853,7 @@ async function screenMain(staff: StaffMember): Promise<Screen> {
             { text: "⚠️ Stocks Faibles", callback_data: "nav:stock_low" },
             { text: "👥 Gestion RH", callback_data: "nav:rh" }
           ],
+          [{ text: "🔒 Lock-Pay (déblocage)", callback_data: "nav:lockpay" }],
           [{ text: "📲 Ouvrir Xeption App", web_app: { url: miniApp } }]
         ]
       }
@@ -3106,6 +3113,24 @@ function debtDeps(): TelegramDebtDeps {
 
 const screenCashReportDebts = (staff: StaffMember, storeId: string) => screenCashReportDebtsExt(staff, storeId, debtDeps());
 
+function lockPayDeps(): LockPayDeps {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  return {
+    supabase: db(),
+    // L'Edge Function generate_unlock_code (seule détentrice de la clé AES) est appelée en HTTP.
+    functionsBaseUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : "",
+    operatorSecret: Deno.env.get("LOCK_PAY_OPERATOR_SECRET") ?? "",
+    homeRow,
+    cbFits,
+    escapeHtml
+  };
+}
+
+const screenLockPayDevices = (staff: StaffMember) => screenLockPayDevicesExt(staff, lockPayDeps());
+const screenLockPayDevice = (staff: StaffMember, deviceId: string) => screenLockPayDeviceExt(staff, deviceId, lockPayDeps());
+const actionGenerateUnlockCode = (staff: StaffMember, deviceId: string, durationDays: number) =>
+  actionGenerateUnlockCodeExt(staff, deviceId, durationDays, lockPayDeps());
+
 async function handleCashReportReply(staff: StaffMember, tag: CrTag, text: string): Promise<Screen> {
   const supabase = db();
   if (!supabase) return { text: "Service indisponible.", reply_markup: { inline_keyboard: [homeRow] } };
@@ -3729,6 +3754,15 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
     screen = await screenCashReportPreview(staff, parts[2] ?? "");
   } else if (action === "cr_send") {
     screen = await actionCashReportSubmit(staff, parts[2] ?? "");
+  } else if (action === "lockpay") {
+    // Déblocage Lock-Pay : réservé à la direction (émet un code offline contre paiement).
+    screen = staff.rank >= RANK_DIRECTION ? await screenLockPayDevices(staff) : deniedScreen();
+  } else if (action === "lp_dev") {
+    screen = staff.rank >= RANK_DIRECTION ? await screenLockPayDevice(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lp_gen") {
+    screen = staff.rank >= RANK_DIRECTION
+      ? await actionGenerateUnlockCode(staff, parts[2] ?? "", Number(parts[3]))
+      : deniedScreen();
   } else {
     screen = await screenMain(staff);
   }

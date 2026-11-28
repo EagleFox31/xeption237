@@ -24,3 +24,35 @@
 - `PASSATION-lock-pay.md` commité sur la branche `claude/lock-pay-backend-01b66c` (PR #76). `.claude/sessions.json` reste local (dossier `.claude/` gitignored) — registre passation local, non versionné, normal.
 - Aucun autre fichier non commité côté code : tout le backend Lock-Pay (migration, fonction, helpers, seed, tests) était déjà dans le commit `c16fd3b`.
 - Reprise : relire l'entrée 14:09 ci-dessus (état prod complet). Rien à refaire côté prod ; prochaine étape = app Android + tranche rachat boutique.
+
+## 2026-11-28 14:40 — Session app Android lancée
+- Session fraîche **lock-pay-android** (local_496d7134-265b-4e25-80aa-a43edafda1b7) démarrée dans `C:\Users\lawry\Documents\Projets\lock-pay` (dossier dédié, FEASIBILITY.md seul, pas encore de git → git init par la session).
+- Scope : phase 0 = verrouillage doux (overlay, contournable) piloté par les codes HMAC hors ligne ; cœur HMAC Kotlin testé contre les vecteurs du serveur `lockPayCode.ts` (anti-dérive = enjeu n°1). Device Owner = phase 1, hors scope.
+- Backend inchangé (toujours en prod). Rapport de la session Android attendu via note de fin de tour.
+- Verrou juridique rappelé à la session : pas de test sur vrai client avant clause réserve de propriété OHADA (AUS art. 72-78).
+
+## 2026-11-28 16:10 — Maquettes UI + spec design transmise à l'app Android
+- Rendu de 4 maquettes des écrans clés Lock-Pay (verrouillé / saisie code hors ligne / à jour / rappel avant blocage) — esthétique or sur noir Xeption, UI FR, FCFA + MoMo/OM. Visuel seulement, non committé.
+- Spec design écrite dans les notes partagées : `side-session-notes/local_4e5059b1.../lock-pay-ui-design-spec.md` (palette, 4 écrans, règles transverses).
+- User a validé « aligner l'UI réelle Android sur les maquettes ». Spec envoyée à la session lock-pay-android (local_496d7134) via SendMessage (en file : elle buildait un scanner QR ML Kit). Alignement à faire côté session Android.
+- Backend Lock-Pay inchangé (toujours en prod, PR #76 non mergée). Prochaine étape : attendre le rapport d'alignement UI de la session Android.
+
+## 2026-11-28 16:30 — UI Android alignée (rapport session lock-pay-android)
+- La session Android (local_496d7134) a aligné l'UI réelle sur la spec or-sur-noir : thème dark forcé, overlay refondu (cadenas or, badge « Fonctionne sans connexion » visible, champ code + CTA or), provisioning restylé, strings en casse phrase.
+- Build debug en cours côté session Android ; commit à suivre une fois vert (son rapport final reviendra ici). Rien à faire côté backend.
+
+## 2026-11-28 16:45 — UI alignée buildée + décision scope phase 0
+- Session Android : alignement UI buildé vert, commit local 3c576a3 (pas de remote). Overlay or-sur-noir, badge « Fonctionne sans connexion », provisioning restylé, casse phrase.
+- Décision (moi) sur 2 réserves de la session Android : (1) PAS d'extension du modèle pour afficher montant/échéance FCFA sur l'overlay en phase 0 — hors ligne le montant peut être périmé (client ayant déjà payé) → différé phase 1 (sync `lock_pay.installment` en ligne) ; (2) écrans « à jour » et « rappel avant blocage » = phase 1 (overlay unique en phase 0). Overlay factuel conservé.
+- État : backend en prod (PR #76 non mergée) ; app Android phase 0 UI alignée (commit local). Prochaine étape produit = phase 1 (sync en ligne de l'échéancier + notifications) ou branchement du bot sur `generate_unlock_code`.
+
+## 2026-11-28 16:55 — UI phase 0 close
+- Session Android a documenté le report phase 1 dans android/README.md (commit local 641681c). UI phase 0 terminée et buildée verte (commits locaux 3c576a3 puis 641681c, pas de remote).
+- Tout le travail « maquettes + alignement UI » est clos. Reprise ultérieure = phase 1 (sync en ligne échéancier + notifications) OU branchement bot sur generate_unlock_code.
+
+## 2026-11-28 16:55 — Bot Telegram branché sur generate_unlock_code
+- Nouveau module `supabase/functions/_shared/telegramLockPay.ts` (DI + testable) : liste des appareils Lock-Pay actifs/verrouillés (`lock_pay.device`), fiche appareil + prochaine échéance impayée (`lock_pay.installment`), et `actionGenerateUnlockCode` qui appelle l'Edge Function `generate_unlock_code` en HTTP avec le header `x-lock-pay-secret`. Le module ne déchiffre JAMAIS le secret et ne connaît pas la clé AES (moindre privilège, clé confinée à la fonction).
+- Câblage `telegram-bot-entry/index.ts` : import du module, builder `lockPayDeps()` (functionsBaseUrl = `${SUPABASE_URL}/functions/v1`, operatorSecret = `LOCK_PAY_OPERATOR_SECRET`), bouton « 🔒 Lock-Pay (déblocage) » dans le menu Direction uniquement, branches routeur `lockpay` / `lp_dev` / `lp_gen` gardées par `rank >= RANK_DIRECTION`.
+- Le code en clair n'est jamais loggé (test dédié). Erreurs endpoint mappées en messages FR. Durées dérivées de `DEFAULT_ALLOWED_DURATIONS` (jamais hardcodé).
+- Tests : `tests/telegram-lockpay.test.ts` (16 verts) + régression `lock-pay-code`/`lock-pay-secret` (22 verts). UTF-8 propre.
+- NON déployé / NON commité. Pour activer en prod (accord requis) : ajouter le secret `LOCK_PAY_OPERATOR_SECRET` à la fonction `telegram-bot-entry`, puis redéployer `telegram-bot-entry` (`--no-verify-jwt --use-api --workdir .`). Aucune migration (pas de changement de schéma). `tests/` gitignoré → `git add -f` au commit.

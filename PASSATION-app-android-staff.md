@@ -126,3 +126,10 @@
 - Téléchargement vérifié : 200, sha256 identique à l'APK local (`148c0f31…29b2`).
 - Nouvelle version de l'APK : téléverser sous une nouvelle clé (ou écraser la même pour garder le QR) avec `wrangler r2 object put … --remote --content-type application/vnd.android.package-archive`.
 - Pour couper l'accès : `wrangler r2 bucket dev-url disable xeption-staff-app`.
+
+## 2026-11-28 20:17 — Vidéo d'onboarding (en cours)
+
+- Demande validée : remplacer le tuto 4 écrans (`TUTORIAL_SLIDES`, `utils/staffEnrollment.ts`) par une vidéo de 45 à 60 s, verticale, sous-titrée FR, sans voix, embarquée dans l'APK (cible 3 à 5 Mo, 720p), bouton « Passer », repli sur les slides si la lecture échoue.
+- Production : HyperFrames, maquettes HTML des écrans (pas de captures de l'ERP réel, pour n'exposer aucune donnée client). Sources dans `docs/media/onboarding-video/` (à créer).
+- Étapes : scénario → vidéo → validation par l'utilisateur → intégration dans `TutorialStep` → rebuild APK → nouvel upload R2 (même clé pour garder le QR).
+- Signature : APK debug signé par `~/.android/debug.keystore` (SHA-256 96e8b710…14e7) ; une clé release sauvegardée hors machine est proposée, pas encore faite.

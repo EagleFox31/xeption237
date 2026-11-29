@@ -185,3 +185,9 @@
 - **Sources vidéo** : `docs/media/onboarding-video/` (HyperFrames + voix Gemini, clé lue dans l'environnement uniquement). `renders/` n'est pas commité.
 - **Branche** `feat/staff-app-enrollment`, commit local. Push/PR en attente : GitHub est suspendu.
 - **Reste** : une entrée « Revoir la vidéo » ailleurs dans l'app, et l'astuce contextuelle du bilan du soir.
+
+## 2026-11-29 12:02 — APK avec vidéo publié sur R2 (corrige l'entrée de 11:26)
+
+- L'upload R2 est passé au 2e essai d'une boucle de relance : le premier a échoué sur un `fetch failed` réseau, le second a réussi. L'URL publique sert maintenant le nouvel APK (Content-Length 34442930, Last-Modified 29/11 11:01 GMT). Le lien distribué au staff ne change pas.
+- Cause des échecs : le réseau local coupe les envois longs. L'API Cloudflare répond, un `bucket list` passe en 14 s. Pour prévenir la prochaine fois : relancer l'upload en boucle, 3 essais espacés de 30 s.
+- Push/PR toujours en attente : GitHub est suspendu. Branche `feat/staff-app-enrollment`.

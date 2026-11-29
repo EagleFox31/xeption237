@@ -191,3 +191,13 @@
 - L'upload R2 est passé au 2e essai d'une boucle de relance : le premier a échoué sur un `fetch failed` réseau, le second a réussi. L'URL publique sert maintenant le nouvel APK (Content-Length 34442930, Last-Modified 29/11 11:01 GMT). Le lien distribué au staff ne change pas.
 - Cause des échecs : le réseau local coupe les envois longs. L'API Cloudflare répond, un `bucket list` passe en 14 s. Pour prévenir la prochaine fois : relancer l'upload en boucle, 3 essais espacés de 30 s.
 - Push/PR toujours en attente : GitHub est suspendu. Branche `feat/staff-app-enrollment`.
+
+## 2026-11-29 12:30 — app staff bilingue FR/EN
+
+- **Fait** (commit ffc7d67) : i18n maison, avec `utils/staffI18n.ts` (store, détection de la langue du téléphone, choix mémorisé sous `xeption.staffApp.locale.v1`), `utils/staffMessages.ts` (dictionnaire FR/EN typé) et `hooks/useStaffLocale.ts`. Le sélecteur `StaffLocaleToggle` est sur l'enrôlement et l'accueil Telegram. L'enrôlement, le tutoriel, l'accueil et le bandeau sont traduits, ainsi que les erreurs serveur.
+- **Vidéo EN** : sources dans `docs/media/onboarding-video-en` (voix Gemini Kore), fichier `public/media/staff-onboarding-en.mp4` (38,3 s, 0,8 Mo) et son affiche. `onboardingMedia(locale)` choisit la vidéo selon la langue.
+- **Tests** : `tests/staff-i18n.test.ts` et `tests/staff-tutorial-video.test.tsx`, 58 tests verts.
+- **APK** : reconstruit (35 517 952 octets) et publié sur R2 du premier coup. Le `curl -sI` confirme la taille (Last-Modified 29/11 11:29 GMT), et le lien distribué au staff ne change pas.
+- **Hors commit, volontairement** : `android/*.gradle` (fins de ligne), `public/sitemap.xml`, `qr-app-staff.png`.
+- **Push et PR en attente** : GitHub est suspendu. Branche `feat/staff-app-enrollment`.
+- **Reste** : traduire les autres écrans de l'app (base réutilisable prête : ajouter des clés dans `staffMessages.ts`), l'entrée « Revoir la vidéo » et l'astuce du bilan du soir.

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Loader2, MessageCircle, Store } from 'lucide-react';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
+import { ArrowLeft, Loader2, MessageCircle, Play, Store, Volume2, VolumeX } from 'lucide-react';
 import { adminUi } from '../shared/adminUi';
 import {
   OTP_LENGTH,
@@ -10,6 +10,12 @@ import {
   secondsUntilResend,
   type EnrollStore,
 } from '../../../utils/staffEnrollment';
+import {
+  STAFF_ONBOARDING_POSTER_PATH,
+  STAFF_ONBOARDING_VIDEO_PATH,
+  onboardingVideoReducer,
+  publicAssetUrl,
+} from '../../../utils/staffOnboardingVideo';
 
 const ErrorLine: React.FC<{ error: string | null }> = ({ error }) =>
   error ? (
@@ -197,13 +203,95 @@ export const StoreStep: React.FC<{
   </form>
 );
 
-/** Étape 4 : tutoriel en 4 écrans ; l'accueil Telegram existant prend ensuite le relais. */
-export const TutorialStep: React.FC<{
+type TutorialProps = {
   index: number;
   onNext: () => void;
   onPrev: () => void;
   onSkip: () => void;
-}> = ({ index, onNext, onPrev, onSkip }) => {
+};
+
+/**
+ * Étape 4 : vidéo d'onboarding (38 s, voix off). Lancée par un appui (Android bloque
+ * l'autoplay avec son) ; à la fin, l'accueil Telegram existant prend le relais.
+ * Vidéo illisible ou choix « Lire en texte » → écrans texte `TutorialSlides`.
+ */
+export const TutorialStep: React.FC<TutorialProps> = (props) => {
+  const { onSkip } = props;
+  const [mode, dispatch] = useReducer(onboardingVideoReducer, 'ready');
+  const [muted, setMuted] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const base = import.meta.env.BASE_URL;
+
+  if (mode === 'slides') return <TutorialSlides {...props} />;
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) void video.play().catch(() => dispatch({ type: 'FAILED' }));
+    else video.pause();
+  };
+
+  return (
+    <div className="flex flex-1 flex-col">
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => dispatch({ type: 'SHOW_SLIDES' })}
+          className={`text-xs text-white/60 underline ${adminUi.focusRing}`}
+        >
+          Lire en texte
+        </button>
+        <button type="button" onClick={onSkip} className={`text-xs text-white/60 ${adminUi.focusRing}`}>
+          Passer
+        </button>
+      </div>
+      <div className="relative mx-auto my-4 flex min-h-0 flex-1 items-center justify-center">
+        <video
+          ref={videoRef}
+          src={publicAssetUrl(STAFF_ONBOARDING_VIDEO_PATH, base)}
+          poster={publicAssetUrl(STAFF_ONBOARDING_POSTER_PATH, base)}
+          playsInline
+          preload="metadata"
+          muted={muted}
+          onClick={togglePlay}
+          onPlay={() => dispatch({ type: 'PLAY' })}
+          onPause={() => dispatch({ type: 'PAUSE' })}
+          onEnded={onSkip}
+          onError={() => dispatch({ type: 'FAILED' })}
+          aria-label="Vidéo de présentation de Xeption Staff"
+          className="max-h-[70vh] w-auto rounded-2xl bg-black"
+        />
+        {mode !== 'playing' && (
+          <button
+            type="button"
+            onClick={togglePlay}
+            tabIndex={-1}
+            aria-hidden
+            className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/40"
+          >
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-xeption-gold text-black">
+              <Play className="h-7 w-7" aria-hidden />
+            </span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setMuted((m) => !m)}
+          aria-label={muted ? 'Activer le son' : 'Couper le son'}
+          className={`absolute bottom-3 right-3 rounded-full bg-black/60 p-2 text-white ${adminUi.focusRing}`}
+        >
+          {muted ? <VolumeX className="h-5 w-5" aria-hidden /> : <Volume2 className="h-5 w-5" aria-hidden />}
+        </button>
+      </div>
+      <button type="button" onClick={mode === 'playing' ? onSkip : togglePlay} className={`${adminUi.btnPrimary} w-full`}>
+        {mode === 'playing' ? 'Continuer' : mode === 'paused' ? 'Reprendre' : 'Lancer la vidéo'}
+      </button>
+    </div>
+  );
+};
+
+/** Repli texte : 4 écrans, même contenu que la vidéo. */
+const TutorialSlides: React.FC<TutorialProps> = ({ index, onNext, onPrev, onSkip }) => {
   const slide = TUTORIAL_SLIDES[index];
   const isLast = index === TUTORIAL_SLIDES.length - 1;
   return (

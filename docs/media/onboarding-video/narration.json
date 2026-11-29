@@ -1,0 +1,26 @@
+{
+  "voice": "Kore",
+  "style": "Lis ce texte en français, d'une voix chaleureuse, posée et professionnelle, à un rythme naturel :",
+  "lines": [
+    {
+      "id": "s1",
+      "text": "Bienvenue sur Xeption Staff. Toute la boutique, dans votre poche."
+    },
+    {
+      "id": "s2",
+      "text": "Chaque vente est enregistrée tout de suite, et le total du jour se met à jour."
+    },
+    {
+      "id": "s3",
+      "text": "Une vente à crédit ? Chaque versement est noté : vous savez toujours ce qui reste à payer."
+    },
+    {
+      "id": "s5",
+      "text": "Besoin du code de déblocage d'un téléphone ? Demandez-le ici : il arrive plus vite, et tout reste tracé."
+    },
+    {
+      "id": "s6",
+      "text": "Dernière étape : à l'écran suivant, liez votre Telegram pour recevoir les commandes et les rappels."
+    }
+  ]
+}

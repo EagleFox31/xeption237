@@ -133,3 +133,55 @@
 - Production : HyperFrames, maquettes HTML des écrans (pas de captures de l'ERP réel, pour n'exposer aucune donnée client). Sources dans `docs/media/onboarding-video/` (à créer).
 - Étapes : scénario → vidéo → validation par l'utilisateur → intégration dans `TutorialStep` → rebuild APK → nouvel upload R2 (même clé pour garder le QR).
 - Signature : APK debug signé par `~/.android/debug.keystore` (SHA-256 96e8b710…14e7) ; une clé release sauvegardée hors machine est proposée, pas encore faite.
+
+## 2026-11-28 20:26 — vidéo d'onboarding : brouillon rendu, en attente de validation
+
+- Projet HyperFrames `docs/media/onboarding-video/` (index.html + `compositions/s1..s6.html`, SPEC.md). Non commité.
+- Durée finale 46,5 s (s2 et s3 raccourcies pour éviter les temps morts). `npx hyperframes check` : OK (restent les avertissements « zone sûre réseaux sociaux », sans objet dans l'app, et « film muet », voulu).
+- Rendu : `renders/onboarding-1080.mp4` (1080x1920, 2,4 Mo) → `renders/staff-onboarding.mp4` (720x1280, H.264 CRF 28, muet, faststart, 0,68 Mo).
+- Prochaine étape après validation : copier `staff-onboarding.mp4` dans `public/`, `TutorialStep` = vidéo autoplay muted playsinline + « Passer » + repli sur les slides en cas d'erreur, tests, rebuild APK, ré-upload sur la même clé R2, commit local (push/PR en attente — GitHub suspendu).
+
+## 2026-11-28 20:29 — vidéo d'onboarding : ajout d'une voix off (Gemini TTS)
+
+- Demande : ajouter un narrateur via une clé Google AI Studio (Gemini).
+- Fait : `docs/media/onboarding-video/narration.json` (texte FR par scène, voix `Kore`) et
+  `scripts/tts-gemini.mjs` (lit `GEMINI_API_KEY` dans l'environnement, jamais affichée ; idempotent par hash ;
+  sortie `assets/voice/sN.wav`).
+- En attente : l'utilisateur lance le script avec sa clé dans son terminal.
+- Ensuite : mesurer les durées, ajuster les scènes si une réplique dépasse, ajouter les `<audio id>` dans
+  `index.html`, re-rendre, compresser en AAC (retirer `-an`). Dans l'app : vidéo sonore = lecture après un tap
+  (règle d'autoplay du WebView), bouton son coupé/activé.
+- Rien commité ; push/PR en attente — GitHub suspendu.
+
+## 2026-11-28 21:10 — vidéo d'onboarding : voix off Gemini rendue, en attente de validation
+
+- Voix générée (Gemini TTS, voix `Kore`) : `docs/media/onboarding-video/assets/voice/s1..s6.wav`, avec un hash par réplique pour rester idempotent.
+  Le script réessaie seul sur un 429 (quota gratuit par minute) ou une coupure réseau. La clé a été lue depuis le presse-papier de l'utilisateur, jamais affichée.
+- Les scènes ont été recalées pour que la voix tienne dedans : s1 5,8 s, s3 7 s, s4 8 s. Total 48,8 s. Les pistes `<audio id="vo-sN">` sont dans `index.html`. `hyperframes check` : 0 problème.
+- Fichier pour l'app : `renders/staff-onboarding.mp4`, 720x1280, H.264 + AAC 64k mono, 1,03 Mo.
+- Prochaine étape après validation : intégrer la vidéo dans `TutorialStep`. Le son impose un tap pour lancer la lecture (règle d'autoplay du WebView). Prévoir un bouton pour couper le son, un bouton « Passer » et le retour aux écrans actuels si la lecture échoue. Ensuite : tests, rebuild de l'APK, ré-envoi sur la même clé R2, commit local.
+- Rien commité ; push/PR en attente — GitHub suspendu.
+
+## 2026-11-28 21:25 — scénario d'onboarding retouché selon les bonnes pratiques
+
+- Recherche (NN/g, Wistia, Mayer, études faible littératie) : 3–4 messages max, bénéfice d'abord, consignes positives, texte court à l'écran, un seul CTA final, « Passer » + revoir plus tard.
+- Vidéo passée de 6 à 5 scènes (38,3 s) : accueil, ventes, dettes, code de déblocage (scène positive, plus de « pas en privé »), Telegram. Scène « bilan du soir » retirée → astuce contextuelle à la première utilisation.
+- Voix Gemini regénérée (s2, s3, s5, s6) ; audio normalisé (loudnorm, pic -0,9 dB).
+- Fichier app : `docs/media/onboarding-video/renders/staff-onboarding.mp4` (720p, 817 Ko). Rien commité.
+- Prochaine étape : validation utilisateur, puis intégration dans `TutorialStep` (tap pour lancer, couper le son, Passer, repli slides, « Revoir la vidéo »), rebuild APK, ré-upload R2. Push/PR en attente — GitHub suspendu.
+
+## 2026-11-28 22:09 — vidéo onboarding : doigt recalé sur les boutons
+
+- Le doigt tapait ~120 px sous « Encaisser » (s2) et « Demander le code » (s5) : recalé (top 1035 / 956), appui = flash doré. Rendu + compression refaits (`renders/staff-onboarding.mp4`). Toujours en attente de validation, rien commité.
+
+## 2026-11-29 11:26 — vidéo d'onboarding intégrée dans l'app staff
+
+- **Intégration** : l'étape « Tutoriel » de l'enrôlement (`TutorialStep`, `components/admin/staffApp/StaffEnrollmentSteps.tsx`) passe maintenant par la vidéo `public/media/staff-onboarding.mp4` (38,3 s, 720x1280, ~0,8 Mo), avec l'affiche `staff-onboarding-poster.jpg`. Elle se lance par un appui (Android bloque l'autoplay avec le son) ; il y a un bouton son, « Lire en texte », « Passer », et « Continuer » pendant la lecture. À la fin, l'accueil Telegram prend le relais.
+- **Repli** : si la vidéo est illisible ou si l'employé choisit « Lire en texte », les 4 écrans `TUTORIAL_SLIDES` (`TutorialSlides`) s'affichent.
+- **Logique** : `utils/staffOnboardingVideo.ts` (reducer du lecteur et `publicAssetUrl` avec la base Vite).
+- **Tests** : `tests/staff-onboarding-video.test.ts` et `tests/staff-tutorial-video.test.tsx` (ajoutés avec `git add -f`), plus les tests d'enrôlement existants. 41 tests verts, aucune erreur tsc sur ces fichiers.
+- **APK reconstruit** : `android/app/build/outputs/apk/debug/app-debug.apk` (34 442 930 octets).
+- **R2 NON mis à jour** : `wrangler r2 object put` a échoué 3 fois sur « fetch failed » au bout d'environ 77 s (réseau). L'URL publique sert encore l'ancien APK (33 489 300 octets, 28/11). Pour relancer, depuis `trigenys-notify-midweek/backend` : `npx wrangler r2 object put "xeption-staff-app/<clé>/xeption-staff.apk" --file <apk> --remote --content-type application/vnd.android.package-archive --content-disposition 'attachment; filename="xeption-staff.apk"'`, puis vérifier avec `curl -sI` que Content-Length vaut 34442930.
+- **Sources vidéo** : `docs/media/onboarding-video/` (HyperFrames + voix Gemini, clé lue dans l'environnement uniquement). `renders/` n'est pas commité.
+- **Branche** `feat/staff-app-enrollment`, commit local. Push/PR en attente : GitHub est suspendu.
+- **Reste** : une entrée « Revoir la vidéo » ailleurs dans l'app, et l'astuce contextuelle du bilan du soir.

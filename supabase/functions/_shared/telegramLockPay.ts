@@ -33,6 +33,8 @@ export interface LockPayDeviceRow {
 }
 
 export interface LockPayInstallmentRow {
+  id?: string;
+  device_id?: string;
   due_date: string;
   amount_due_xaf: number | string | null;
   paid_at: string | null;
@@ -219,7 +221,7 @@ export async function screenLockPayDevice(
   const { data: next } = await supabase
     .schema("lock_pay")
     .from("installment")
-    .select("due_date, amount_due_xaf, paid_at")
+    .select("id, due_date, amount_due_xaf, paid_at")
     .eq("device_id", deviceId)
     .is("paid_at", null)
     .order("due_date", { ascending: true })
@@ -235,6 +237,23 @@ export async function screenLockPayDevice(
 
   const durationRow = durationButtons(deviceId, deps.cbFits);
 
+  // Actions vendeur (gérer tout le parcours depuis Telegram) :
+  //  - « Marquer payée » : disponible s'il reste une échéance impayée (passe par un écran de confirmation) ;
+  //  - « Bloquer » : disponible seulement quand l'appareil est actif (un appareil déjà verrouillé n'a rien à bloquer).
+  const opRows: InlineButton[][] = [];
+  if (inst?.id) {
+    const payCb = `nav:lp_pay:${inst.id}`;
+    if (deps.cbFits(payCb)) {
+      opRows.push([{ text: "💰 Marquer échéance payée", callback_data: payCb }]);
+    }
+  }
+  if (dev.status === "active") {
+    const blockCb = `nav:lp_block:${deviceId}`;
+    if (deps.cbFits(blockCb)) {
+      opRows.push([{ text: "🔒 Bloquer l'appareil", callback_data: blockCb }]);
+    }
+  }
+
   return {
     text:
       `🔒 <b>${escapeHtml(dev.model ?? "Appareil")}</b> <i>(${STATUS_LABEL[dev.status] ?? dev.status})</i>` +
@@ -242,7 +261,7 @@ export async function screenLockPayDevice(
       imei +
       dueLine +
       "\n\nDurée de déblocage à accorder (le client saisit le code <b>hors ligne</b>) :",
-    reply_markup: { inline_keyboard: [durationRow, back, homeRow] },
+    reply_markup: { inline_keyboard: [durationRow, ...opRows, back, homeRow] },
   };
 }
 
@@ -321,5 +340,353 @@ export async function actionGenerateUnlockCode(
         homeRow,
       ],
     },
+  };
+}
+
+// ─────────────────────── Blocage manuel & encaissement ───────────────────────
+// Ces deux actions écrivent DIRECTEMENT dans le schéma `lock_pay` via le client service_role
+// (contrairement à la génération de code, elles n'ont pas besoin de la clé AES `LOCK_PAY_SECRET_KEY`).
+// Chaque transition de statut et chaque encaissement est consigné dans `lock_pay.device_audit`
+// (acteur = staff ERP, jamais une donnée client).
+
+/** Journalise une action opérateur. Best-effort : un échec d'audit ne doit pas masquer l'action. */
+async function insertDeviceAudit(
+  deps: LockPayDeps,
+  staff: StaffMember,
+  row: {
+    device_id: string;
+    action: "block" | "payment" | "reactivate" | "settle";
+    previous_status?: string | null;
+    new_status?: string | null;
+    detail?: Record<string, unknown>;
+  },
+): Promise<void> {
+  try {
+    await deps.supabase.schema("lock_pay").from("device_audit").insert({
+      device_id: row.device_id,
+      action: row.action,
+      actor_staff_id: staff.id ?? null,
+      actor_name: staff.name ?? null,
+      previous_status: row.previous_status ?? null,
+      new_status: row.new_status ?? null,
+      detail: row.detail ?? {},
+    });
+  } catch (error) {
+    // Pas de secret ni de donnée client dans le log ; on garde l'objet erreur pour le diagnostic.
+    console.error("[lock_pay] device_audit insert failed", error);
+  }
+}
+
+/** Index de jour local (YYYY-MM-DD) pour comparer les échéances « en retard ». */
+function todayIso(nowMs: number = Date.now()): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+/** Écran de confirmation avant de verrouiller manuellement un appareil (action sensible). */
+export async function screenLockPayBlockConfirm(
+  _staff: StaffMember,
+  deviceId: string,
+  deps: LockPayDeps,
+): Promise<Screen> {
+  const { supabase, homeRow, escapeHtml } = deps;
+  if (!supabase) return serviceUnavailable(homeRow);
+  const back: InlineButton[] = [{ text: "↩️ Retour", callback_data: `nav:lp_dev:${deviceId}` }];
+
+  const { data: device, error } = await supabase
+    .schema("lock_pay")
+    .from("device")
+    .select("id, customer_name, model, status")
+    .eq("id", deviceId)
+    .maybeSingle();
+
+  if (error) return serviceUnavailable(homeRow);
+  if (!device) {
+    return { text: "❌ Appareil introuvable.", reply_markup: { inline_keyboard: [back, homeRow] } };
+  }
+  const dev = device as LockPayDeviceRow;
+  if (dev.status === "settled") {
+    return {
+      text: `ℹ️ <b>${escapeHtml(dev.model ?? "Appareil")}</b> — crédit soldé : pas de blocage.`,
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+  if (dev.status === "locked") {
+    return {
+      text: `🔒 <b>${escapeHtml(dev.model ?? "Appareil")}</b> est déjà verrouillé.`,
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+
+  const confirmCb = `nav:lp_blockc:${deviceId}`;
+  const confirmRow = deps.cbFits(confirmCb)
+    ? [{ text: "🔒 Confirmer le blocage", callback_data: confirmCb }]
+    : null;
+
+  return {
+    text:
+      `⚠️ <b>Bloquer l'appareil ?</b>\n\n` +
+      `🔒 <b>${escapeHtml(dev.model ?? "Appareil")}</b>` +
+      (dev.customer_name ? `\n👤 ${escapeHtml(dev.customer_name)}` : "") +
+      "\n\nL'appareil sera <b>verrouillé</b> au prochain contrôle hors ligne. " +
+      "Un code de déblocage reste nécessaire pour le rouvrir.",
+    reply_markup: { inline_keyboard: confirmRow ? [confirmRow, back, homeRow] : [back, homeRow] },
+  };
+}
+
+/** Action — verrouille un appareil (active→locked). Idempotent : déjà verrouillé = no-op. */
+export async function actionLockPayBlock(
+  staff: StaffMember,
+  deviceId: string,
+  deps: LockPayDeps,
+): Promise<Screen> {
+  const { supabase, homeRow, escapeHtml } = deps;
+  if (!supabase) return serviceUnavailable(homeRow);
+  const back: InlineButton[] = [{ text: "↩️ Retour", callback_data: `nav:lp_dev:${deviceId}` }];
+  const done: InlineButton[] = [{ text: "🔒 Lock-Pay", callback_data: "nav:lockpay" }];
+
+  if (!deviceId) {
+    return { text: "❌ Appareil manquant.", reply_markup: { inline_keyboard: [homeRow] } };
+  }
+
+  const { data: device, error } = await supabase
+    .schema("lock_pay")
+    .from("device")
+    .select("id, customer_name, model, status")
+    .eq("id", deviceId)
+    .maybeSingle();
+
+  if (error) return serviceUnavailable(homeRow);
+  if (!device) {
+    return { text: "❌ Appareil introuvable.", reply_markup: { inline_keyboard: [done, homeRow] } };
+  }
+  const dev = device as LockPayDeviceRow;
+  const label = escapeHtml(dev.model ?? "Appareil");
+
+  if (dev.status === "settled") {
+    return {
+      text: `ℹ️ <b>${label}</b> — crédit soldé : aucun blocage appliqué.`,
+      reply_markup: { inline_keyboard: [done, homeRow] },
+    };
+  }
+  if (dev.status === "locked") {
+    return {
+      text: `🔒 <b>${label}</b> était déjà verrouillé — rien à faire.`,
+      reply_markup: { inline_keyboard: [done, homeRow] },
+    };
+  }
+
+  const { error: upErr } = await supabase
+    .schema("lock_pay")
+    .from("device")
+    .update({ status: "locked", updated_at: new Date().toISOString() })
+    .eq("id", deviceId)
+    .eq("status", "active"); // garde anti-course : ne bloque que si encore actif
+
+  if (upErr) {
+    return {
+      text: "⚠️ Blocage impossible pour le moment. Réessayez.",
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+
+  await insertDeviceAudit(deps, staff, {
+    device_id: deviceId,
+    action: "block",
+    previous_status: "active",
+    new_status: "locked",
+  });
+
+  return {
+    text:
+      `🔒 <b>${label}</b> verrouillé.\n\n` +
+      "Le client devra régler puis obtenir un code de déblocage pour le rouvrir.",
+    reply_markup: { inline_keyboard: [done, homeRow] },
+  };
+}
+
+/** Écran de confirmation avant d'enregistrer le paiement d'une échéance. */
+export async function screenLockPayMarkPaidConfirm(
+  _staff: StaffMember,
+  installmentId: string,
+  deps: LockPayDeps,
+): Promise<Screen> {
+  const { supabase, homeRow, escapeHtml } = deps;
+  if (!supabase) return serviceUnavailable(homeRow);
+
+  const { data: inst, error } = await supabase
+    .schema("lock_pay")
+    .from("installment")
+    .select("id, device_id, due_date, amount_due_xaf, paid_at")
+    .eq("id", installmentId)
+    .maybeSingle();
+
+  if (error) return serviceUnavailable(homeRow);
+  if (!inst) {
+    return { text: "❌ Échéance introuvable.", reply_markup: { inline_keyboard: [homeRow] } };
+  }
+  const row = inst as LockPayInstallmentRow;
+  const back: InlineButton[] = [{ text: "↩️ Retour", callback_data: `nav:lp_dev:${row.device_id ?? ""}` }];
+
+  if (row.paid_at) {
+    return {
+      text: `ℹ️ Cette échéance (${escapeHtml(row.due_date)}) est <b>déjà encaissée</b>.`,
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+
+  const confirmCb = `nav:lp_payc:${installmentId}`;
+  const confirmRow = deps.cbFits(confirmCb)
+    ? [{ text: "💰 Confirmer l'encaissement", callback_data: confirmCb }]
+    : null;
+
+  return {
+    text:
+      `💰 <b>Marquer l'échéance payée ?</b>\n\n` +
+      `📅 Échéance : <b>${escapeHtml(row.due_date)}</b>\n` +
+      `Montant : <b>${formatXaf(row.amount_due_xaf)}</b>\n\n` +
+      "Un paiement sera enregistré et le statut de l'appareil mis à jour si nécessaire.",
+    reply_markup: { inline_keyboard: confirmRow ? [confirmRow, back, homeRow] : [back, homeRow] },
+  };
+}
+
+/**
+ * Action — enregistre l'encaissement d'une échéance : insert `payment`, marque l'échéance payée,
+ * puis RECALCULE le statut de l'appareil :
+ *  - plus aucune échéance impayée → `settled` (crédit soldé) ;
+ *  - appareil `locked` dont il ne reste plus d'échéance EN RETARD → `active` (réactivé).
+ * Idempotent : une échéance déjà payée n'est pas ré-encaissée.
+ */
+export async function actionLockPayMarkPaid(
+  staff: StaffMember,
+  installmentId: string,
+  deps: LockPayDeps,
+): Promise<Screen> {
+  const { supabase, homeRow, escapeHtml } = deps;
+  if (!supabase) return serviceUnavailable(homeRow);
+  const done: InlineButton[] = [{ text: "🔒 Lock-Pay", callback_data: "nav:lockpay" }];
+
+  if (!installmentId) {
+    return { text: "❌ Échéance manquante.", reply_markup: { inline_keyboard: [homeRow] } };
+  }
+
+  const { data: inst, error } = await supabase
+    .schema("lock_pay")
+    .from("installment")
+    .select("id, device_id, due_date, amount_due_xaf, paid_at")
+    .eq("id", installmentId)
+    .maybeSingle();
+
+  if (error) return serviceUnavailable(homeRow);
+  if (!inst) {
+    return { text: "❌ Échéance introuvable.", reply_markup: { inline_keyboard: [done, homeRow] } };
+  }
+  const row = inst as LockPayInstallmentRow;
+  const deviceId = row.device_id ?? "";
+  const back: InlineButton[] = [{ text: "↩️ Retour", callback_data: `nav:lp_dev:${deviceId}` }];
+
+  if (row.paid_at) {
+    return {
+      text: `ℹ️ Échéance du ${escapeHtml(row.due_date)} <b>déjà encaissée</b> — rien à faire.`,
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const amount = typeof row.amount_due_xaf === "number" ? row.amount_due_xaf : Number(row.amount_due_xaf);
+
+  // 1) Marque l'échéance payée (garde anti-course : seulement si encore impayée).
+  const { data: upRows, error: upErr } = await supabase
+    .schema("lock_pay")
+    .from("installment")
+    .update({ paid_at: nowIso, amount_paid_xaf: amount })
+    .eq("id", installmentId)
+    .is("paid_at", null)
+    .select("id");
+
+  if (upErr) {
+    return {
+      text: "⚠️ Encaissement impossible pour le moment. Réessayez.",
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+  if (!upRows || upRows.length === 0) {
+    // Déjà encaissée entre-temps (double clic) : idempotent.
+    return {
+      text: `ℹ️ Échéance du ${escapeHtml(row.due_date)} déjà encaissée.`,
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+
+  // 2) Trace le paiement (source de vérité comptable).
+  await supabase.schema("lock_pay").from("payment").insert({
+    device_id: deviceId,
+    installment_id: installmentId,
+    amount_xaf: amount,
+    received_at: nowIso,
+  });
+
+  await insertDeviceAudit(deps, staff, {
+    device_id: deviceId,
+    action: "payment",
+    detail: { installment_id: installmentId, amount_xaf: amount, due_date: row.due_date },
+  });
+
+  // 3) Recalcule le statut de l'appareil à partir de TOUTES ses échéances.
+  const { data: allInst } = await supabase
+    .schema("lock_pay")
+    .from("installment")
+    .select("due_date, paid_at")
+    .eq("device_id", deviceId);
+
+  const { data: devRow } = await supabase
+    .schema("lock_pay")
+    .from("device")
+    .select("status, model")
+    .eq("id", deviceId)
+    .maybeSingle();
+
+  const today = todayIso();
+  const insts = (allInst ?? []) as LockPayInstallmentRow[];
+  const unpaid = insts.filter((i) => !i.paid_at);
+  const overdueUnpaid = unpaid.filter((i) => i.due_date && i.due_date < today);
+  const currentStatus = (devRow?.status as string | undefined) ?? "active";
+  const label = escapeHtml((devRow?.model as string | undefined) ?? "Appareil");
+
+  let newStatus: string | null = null;
+  if (unpaid.length === 0 && currentStatus !== "settled") {
+    newStatus = "settled";
+  } else if (unpaid.length > 0 && currentStatus === "locked" && overdueUnpaid.length === 0) {
+    newStatus = "active";
+  }
+
+  let statusLine = "";
+  if (newStatus && newStatus !== currentStatus) {
+    const { error: devErr } = await supabase
+      .schema("lock_pay")
+      .from("device")
+      .update({ status: newStatus, updated_at: nowIso })
+      .eq("id", deviceId)
+      .eq("status", currentStatus);
+    if (!devErr) {
+      await insertDeviceAudit(deps, staff, {
+        device_id: deviceId,
+        action: newStatus === "settled" ? "settle" : "reactivate",
+        previous_status: currentStatus,
+        new_status: newStatus,
+        detail: { installment_id: installmentId },
+      });
+      statusLine =
+        newStatus === "settled"
+          ? `\n\n✅ Crédit <b>soldé</b> : toutes les échéances sont réglées.`
+          : `\n\n🔓 Appareil <b>réactivé</b> (plus d'échéance en retard).`;
+    }
+  }
+
+  return {
+    text:
+      `💰 Paiement enregistré — <b>${label}</b>\n` +
+      `📅 Échéance du ${escapeHtml(row.due_date)} : <b>${formatXaf(amount)}</b>` +
+      statusLine,
+    reply_markup: { inline_keyboard: [done, homeRow] },
   };
 }

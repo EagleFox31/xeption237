@@ -89,6 +89,10 @@ import {
   screenLockPayDevices as screenLockPayDevicesExt,
   screenLockPayDevice as screenLockPayDeviceExt,
   actionGenerateUnlockCode as actionGenerateUnlockCodeExt,
+  screenLockPayBlockConfirm as screenLockPayBlockConfirmExt,
+  actionLockPayBlock as actionLockPayBlockExt,
+  screenLockPayMarkPaidConfirm as screenLockPayMarkPaidConfirmExt,
+  actionLockPayMarkPaid as actionLockPayMarkPaidExt,
   type LockPayDeps
 } from "../_shared/telegramLockPay.ts";
 import { handleDigestAckCallback } from "../_shared/telegramDigestAck.ts";
@@ -3130,6 +3134,14 @@ const screenLockPayDevices = (staff: StaffMember) => screenLockPayDevicesExt(sta
 const screenLockPayDevice = (staff: StaffMember, deviceId: string) => screenLockPayDeviceExt(staff, deviceId, lockPayDeps());
 const actionGenerateUnlockCode = (staff: StaffMember, deviceId: string, durationDays: number) =>
   actionGenerateUnlockCodeExt(staff, deviceId, durationDays, lockPayDeps());
+const screenLockPayBlockConfirm = (staff: StaffMember, deviceId: string) =>
+  screenLockPayBlockConfirmExt(staff, deviceId, lockPayDeps());
+const actionLockPayBlock = (staff: StaffMember, deviceId: string) =>
+  actionLockPayBlockExt(staff, deviceId, lockPayDeps());
+const screenLockPayMarkPaidConfirm = (staff: StaffMember, installmentId: string) =>
+  screenLockPayMarkPaidConfirmExt(staff, installmentId, lockPayDeps());
+const actionLockPayMarkPaid = (staff: StaffMember, installmentId: string) =>
+  actionLockPayMarkPaidExt(staff, installmentId, lockPayDeps());
 
 async function handleCashReportReply(staff: StaffMember, tag: CrTag, text: string): Promise<Screen> {
   const supabase = db();
@@ -3763,6 +3775,18 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
     screen = staff.rank >= RANK_DIRECTION
       ? await actionGenerateUnlockCode(staff, parts[2] ?? "", Number(parts[3]))
       : deniedScreen();
+  } else if (action === "lp_block") {
+    // Écran de confirmation avant verrouillage manuel (action sensible).
+    screen = staff.rank >= RANK_DIRECTION ? await screenLockPayBlockConfirm(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lp_blockc") {
+    // Exécution du verrouillage (active→locked, idempotent, tracé).
+    screen = staff.rank >= RANK_DIRECTION ? await actionLockPayBlock(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lp_pay") {
+    // Écran de confirmation avant d'enregistrer un encaissement d'échéance.
+    screen = staff.rank >= RANK_DIRECTION ? await screenLockPayMarkPaidConfirm(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lp_payc") {
+    // Exécution de l'encaissement + recalcul du statut appareil, tracé.
+    screen = staff.rank >= RANK_DIRECTION ? await actionLockPayMarkPaid(staff, parts[2] ?? "") : deniedScreen();
   } else {
     screen = await screenMain(staff);
   }

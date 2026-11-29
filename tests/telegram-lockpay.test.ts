@@ -3,6 +3,10 @@ import {
   screenLockPayDevices,
   screenLockPayDevice,
   actionGenerateUnlockCode,
+  screenLockPayBlockConfirm,
+  actionLockPayBlock,
+  screenLockPayMarkPaidConfirm,
+  actionLockPayMarkPaid,
   mapUnlockError,
   durationButtons,
   maskImei,
@@ -206,5 +210,199 @@ describe("actionGenerateUnlockCode", () => {
     const screen = await actionGenerateUnlockCode(staff, "dev-1", duration, baseDeps(null, { fetchImpl }));
     expect(screen.text).toContain("injoignable");
     expect(screen.text).not.toContain("ECONNRESET");
+  });
+});
+
+// ── Fake Supabase flexible : plusieurs accès à la même table avec des chaînes différentes ──
+// (le helper `chain` ci-dessus ne couvre qu'une seule chaîne terminale ; bloquer/encaisser en
+//  enchaînent plusieurs — select+maybeSingle, update+select, insert, select liste — d'où ce fake.)
+interface FakeConfig {
+  device?: Record<string, unknown> | null;
+  deviceError?: unknown;
+  deviceUpdateError?: unknown;
+  installment?: Record<string, unknown> | null;
+  installmentError?: unknown;
+  installmentAll?: Array<Record<string, unknown>>;
+  upRows?: Array<Record<string, unknown>> | null; // null = aucune ligne mise à jour (déjà payée)
+}
+
+function makeDb(config: FakeConfig) {
+  const audits: Array<Record<string, unknown>> = [];
+  const payments: Array<Record<string, unknown>> = [];
+  const deviceUpdates: Array<Record<string, unknown>> = [];
+
+  function resolve(table: string, ops: Array<{ m: string; args: unknown[] }>) {
+    const names = ops.map((o) => o.m);
+    const argOf = (m: string) => ops.find((o) => o.m === m)?.args[0] as Record<string, unknown>;
+    if (table === "device_audit" && names.includes("insert")) {
+      audits.push(argOf("insert"));
+      return { error: null };
+    }
+    if (table === "payment" && names.includes("insert")) {
+      payments.push(argOf("insert"));
+      return { error: null };
+    }
+    if (table === "device") {
+      if (names.includes("update")) {
+        deviceUpdates.push(argOf("update"));
+        return { error: config.deviceUpdateError ?? null };
+      }
+      return { data: config.device ?? null, error: config.deviceError ?? null };
+    }
+    if (table === "installment") {
+      if (names.includes("update")) {
+        return { data: config.upRows === null ? [] : config.upRows ?? [{ id: "i1" }], error: null };
+      }
+      if (names.includes("maybeSingle")) {
+        return { data: config.installment ?? null, error: config.installmentError ?? null };
+      }
+      return { data: config.installmentAll ?? [], error: null };
+    }
+    return { data: null, error: null };
+  }
+
+  function builder(table: string) {
+    const ops: Array<{ m: string; args: unknown[] }> = [];
+    const b: Record<string, unknown> = {};
+    for (const m of ["select", "insert", "update", "eq", "is", "order", "limit"]) {
+      b[m] = (...args: unknown[]) => {
+        ops.push({ m, args });
+        return b;
+      };
+    }
+    b.maybeSingle = (...args: unknown[]) => {
+      ops.push({ m: "maybeSingle", args });
+      return Promise.resolve(resolve(table, ops));
+    };
+    // Builder thenable : un `await` direct (sans maybeSingle) résout le résultat liste.
+    b.then = (onF: (v: unknown) => unknown, onR?: (e: unknown) => unknown) =>
+      Promise.resolve(resolve(table, ops)).then(onF, onR);
+    return b;
+  }
+
+  const supabase = { schema: () => ({ from: (table: string) => builder(table) }) };
+  return { supabase, audits, payments, deviceUpdates };
+}
+
+describe("screenLockPayBlockConfirm", () => {
+  it("propose la confirmation pour un appareil actif", async () => {
+    const { supabase } = makeDb({ device: { id: "dev-1", customer_name: "Client A", model: "Galaxy A14", status: "active" } });
+    const screen = await screenLockPayBlockConfirm(staff, "dev-1", baseDeps(supabase));
+    const flat = screen.reply_markup.inline_keyboard!.flat();
+    expect(flat.some((b) => b.callback_data === "nav:lp_blockc:dev-1")).toBe(true);
+    expect(screen.text).toContain("Bloquer");
+  });
+
+  it("signale un appareil déjà verrouillé (pas de bouton de confirmation)", async () => {
+    const { supabase } = makeDb({ device: { id: "dev-1", model: "Galaxy A14", status: "locked" } });
+    const screen = await screenLockPayBlockConfirm(staff, "dev-1", baseDeps(supabase));
+    expect(screen.text).toContain("déjà verrouillé");
+    expect(screen.reply_markup.inline_keyboard!.flat().some((b) => b.callback_data?.startsWith("nav:lp_blockc"))).toBe(false);
+  });
+
+  it("refuse un appareil soldé", async () => {
+    const { supabase } = makeDb({ device: { id: "dev-1", model: "Pixel 6", status: "settled" } });
+    const screen = await screenLockPayBlockConfirm(staff, "dev-1", baseDeps(supabase));
+    expect(screen.text).toContain("soldé");
+  });
+});
+
+describe("actionLockPayBlock", () => {
+  it("verrouille un appareil actif et trace l'audit", async () => {
+    const db = makeDb({ device: { id: "dev-1", model: "Galaxy A14", status: "active" } });
+    const screen = await actionLockPayBlock(staff, "dev-1", baseDeps(db.supabase));
+    expect(db.deviceUpdates[0]).toMatchObject({ status: "locked" });
+    expect(db.audits[0]).toMatchObject({
+      action: "block",
+      previous_status: "active",
+      new_status: "locked",
+      actor_staff_id: "staff-1",
+      actor_name: "Direction"
+    });
+    expect(screen.text).toContain("verrouillé");
+  });
+
+  it("idempotent : un appareil déjà verrouillé n'est pas re-mis à jour", async () => {
+    const db = makeDb({ device: { id: "dev-1", model: "Galaxy A14", status: "locked" } });
+    const screen = await actionLockPayBlock(staff, "dev-1", baseDeps(db.supabase));
+    expect(db.deviceUpdates).toHaveLength(0);
+    expect(db.audits).toHaveLength(0);
+    expect(screen.text).toContain("déjà verrouillé");
+  });
+
+  it("refuse de bloquer un appareil soldé", async () => {
+    const db = makeDb({ device: { id: "dev-1", model: "Pixel 6", status: "settled" } });
+    const screen = await actionLockPayBlock(staff, "dev-1", baseDeps(db.supabase));
+    expect(db.deviceUpdates).toHaveLength(0);
+    expect(screen.text).toContain("soldé");
+  });
+});
+
+describe("screenLockPayMarkPaidConfirm", () => {
+  it("propose la confirmation d'encaissement avec le montant", async () => {
+    const { supabase } = makeDb({ installment: { id: "i1", device_id: "dev-1", due_date: "2026-12-15", amount_due_xaf: 45000, paid_at: null } });
+    const screen = await screenLockPayMarkPaidConfirm(staff, "i1", baseDeps(supabase));
+    expect(screen.reply_markup.inline_keyboard!.flat().some((b) => b.callback_data === "nav:lp_payc:i1")).toBe(true);
+    expect(screen.text.replace(/\s/g, "")).toContain("45000FCFA");
+  });
+
+  it("signale une échéance déjà encaissée", async () => {
+    const { supabase } = makeDb({ installment: { id: "i1", device_id: "dev-1", due_date: "2026-11-15", amount_due_xaf: 45000, paid_at: "2026-11-16T10:00:00Z" } });
+    const screen = await screenLockPayMarkPaidConfirm(staff, "i1", baseDeps(supabase));
+    expect(screen.text).toContain("déjà encaissée");
+    expect(screen.reply_markup.inline_keyboard!.flat().some((b) => b.callback_data?.startsWith("nav:lp_payc"))).toBe(false);
+  });
+});
+
+describe("actionLockPayMarkPaid", () => {
+  const target = { id: "i1", device_id: "dev-1", due_date: "2026-11-15", amount_due_xaf: 45000, paid_at: null };
+
+  it("encaisse, insère le paiement et réactive un appareil verrouillé sans retard restant", async () => {
+    const db = makeDb({
+      installment: target,
+      device: { status: "locked", model: "Galaxy A14" },
+      // Après paiement : il reste une échéance future impayée (pas en retard) → réactivation.
+      installmentAll: [{ due_date: "2099-01-01", paid_at: null }]
+    });
+    const screen = await actionLockPayMarkPaid(staff, "i1", baseDeps(db.supabase));
+    expect(db.payments[0]).toMatchObject({ device_id: "dev-1", installment_id: "i1", amount_xaf: 45000 });
+    expect(db.audits.some((a) => a.action === "payment")).toBe(true);
+    expect(db.deviceUpdates[0]).toMatchObject({ status: "active" });
+    expect(db.audits.some((a) => a.action === "reactivate")).toBe(true);
+    expect(screen.text).toContain("réactivé");
+  });
+
+  it("solde le crédit quand plus aucune échéance n'est impayée", async () => {
+    const db = makeDb({
+      installment: target,
+      device: { status: "locked", model: "Galaxy A14" },
+      installmentAll: [{ due_date: "2026-11-15", paid_at: "2026-11-16T10:00:00Z" }]
+    });
+    const screen = await actionLockPayMarkPaid(staff, "i1", baseDeps(db.supabase));
+    expect(db.deviceUpdates[0]).toMatchObject({ status: "settled" });
+    expect(db.audits.some((a) => a.action === "settle")).toBe(true);
+    expect(screen.text).toContain("soldé");
+  });
+
+  it("laisse le statut inchangé s'il reste une échéance en retard", async () => {
+    const db = makeDb({
+      installment: target,
+      device: { status: "locked", model: "Galaxy A14" },
+      // Une échéance passée toujours impayée → encore en retard → pas de réactivation.
+      installmentAll: [{ due_date: "2020-01-01", paid_at: null }]
+    });
+    const screen = await actionLockPayMarkPaid(staff, "i1", baseDeps(db.supabase));
+    expect(db.payments).toHaveLength(1);
+    expect(db.deviceUpdates).toHaveLength(0);
+    expect(db.audits.some((a) => a.action === "reactivate" || a.action === "settle")).toBe(false);
+    expect(screen.text).not.toContain("réactivé");
+  });
+
+  it("idempotent : une échéance déjà encaissée n'insère pas de second paiement", async () => {
+    const db = makeDb({ installment: target, upRows: null });
+    const screen = await actionLockPayMarkPaid(staff, "i1", baseDeps(db.supabase));
+    expect(db.payments).toHaveLength(0);
+    expect(db.audits).toHaveLength(0);
+    expect(screen.text).toContain("déjà encaissée");
   });
 });

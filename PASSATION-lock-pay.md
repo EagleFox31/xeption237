@@ -109,3 +109,43 @@
 - Chaîne serveur→téléphone prouvée 100 % sans réseau. Phase 0 ingénierie Lock-Pay validée.
 - Seul bloquant restant (côté projet, hors backend) = juridique OHADA. Rien poussé (GitHub suspendu).
 - Backend : commit `7ebb0cc` (script provisioning). Rien de nouveau à committer côté backend.
+
+## 2026-11-29 13:19 — Surface vendeur : commandes « Bloquer » + « Marquer payée »
+
+- Ajout des 2 commandes manquantes au bot Lock-Pay, écrites DIRECTEMENT via le client service_role
+  dans `_shared/telegramLockPay.ts` (pas de nouvelle edge function : elles n'ont pas besoin de la clé
+  AES, contrairement à la génération de code). Chaque action passe par un **écran de confirmation**
+  (actions sensibles) et reste **direction-only** (gate `staff.rank >= RANK_DIRECTION` au routeur).
+- Nouvelles fonctions : `screenLockPayBlockConfirm` / `actionLockPayBlock` (active→locked, idempotent :
+  déjà `locked` = no-op, `settled` = refus) ; `screenLockPayMarkPaidConfirm` / `actionLockPayMarkPaid`
+  (insert `lock_pay.payment` + `installment.paid_at`/`amount_paid_xaf`, garde anti-double-clic via
+  `.is('paid_at', null)`, puis **recalcul du statut** : plus aucune échéance impayée → `settled` ;
+  appareil `locked` sans échéance EN RETARD restante → `active` réactivé).
+- Montant encaissé = `amount_due_xaf` de l'échéance (flux bouton, pas de saisie libre ; partiel = itération future).
+- `screenLockPayDevice` expose les 2 boutons : « 💰 Marquer échéance payée » (`nav:lp_pay:{installmentId}`,
+  si échéance impayée) et « 🔒 Bloquer l'appareil » (`nav:lp_block:{deviceId}`, si statut `active`).
+- Audit : nouvelle table `lock_pay.device_audit` (migration `20261129_001_lock_pay_device_audit.sql`,
+  additive/idempotente, service_role-only, RLS ENABLE+FORCE) — trace acteur (`actor_staff_id` = staff.id,
+  `actor_name`, données STAFF jamais client), action (`block`/`payment`/`reactivate`/`settle`),
+  statut avant/après, `detail` jsonb. Insert d'audit best-effort (un échec d'audit ne masque pas l'action).
+- Routeur `telegram-bot-entry/index.ts` : callbacks `lp_block`/`lp_blockc`/`lp_pay`/`lp_payc` câblés
+  (wrappers + imports), tous gated `RANK_DIRECTION ? … : deniedScreen()`.
+- Rien à faire côté app Android : le téléphone revalide les codes hors ligne ; le statut device est
+  purement serveur.
+- Preuve : `npx vitest run tests/telegram-lockpay.test.ts` → **28 passés** (15 nouveaux tests sur les
+  2 commandes : confirmations, idempotence, réactivation, solde, anti-double-clic). `deno check` du
+  module Lock-Pay propre (les erreurs résiduelles `index.ts`/`telegramCashScreens.ts` sont
+  pré-existantes et hors Lock-Pay). UTF-8 propre (aucun `Ã`/`â€`).
+- **NON appliqué / NON déployé** (en attente d'accord explicite de l'utilisateur) :
+  1. migration : `npm run db:apply -- supabase/migrations/20261129_001_lock_pay_device_audit.sql`
+     (AVANT le déploiement : `actionLockPayBlock`/`MarkPaid` écrivent dans `device_audit`) ;
+  2. bot : `npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+- Non commité (code + migration + tests). push/PR en attente — GitHub suspendu (branche `claude/lock-pay-backend-01b66c`).
+
+## 2026-11-29 19:31 — Surface vendeur Lock-Pay : APPLIQUÉE + DÉPLOYÉE en prod
+- Migration `20261129_001_lock_pay_device_audit.sql` **appliquée** en prod via `npm run db:apply` (enregistrée dans `schema_migrations`, idempotente).
+- Edge function `telegram-bot-entry` **redéployée** (project `tawnusmfyvugqczaydat`, `--no-verify-jwt --use-api`).
+- Commandes vendeur actives : « Bloquer l'appareil » (active→locked, idempotent, audit) et « Marquer échéance payée » (insert paiement + marque échéance + recalcul statut réactivation/solde). Direction-only + double confirmation.
+- Tests : 28/28 (`tests/telegram-lockpay.test.ts`). UTF-8 propre.
+- **Non commité** (push/PR en attente — GitHub suspendu, branche `claude/lock-pay-backend-01b66c`). Fichiers : `_shared/telegramLockPay.ts`, `telegram-bot-entry/index.ts`, `tests/telegram-lockpay.test.ts`, `supabase/migrations/20261129_001_...sql`.
+- Prochaine étape : commit local sur accord user ; Tranche 3 (rachat boutique staff) reste à faire.

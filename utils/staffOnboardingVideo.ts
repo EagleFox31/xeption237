@@ -5,8 +5,18 @@
  * sur un appui explicite. Si elle ne se lit pas (fichier absent, codec), on
  * retombe sur les écrans texte `TUTORIAL_SLIDES`, qui restent la référence.
  */
+import type { StaffLocale } from './staffI18n';
+
 export const STAFF_ONBOARDING_VIDEO_PATH = 'media/staff-onboarding.mp4';
 export const STAFF_ONBOARDING_POSTER_PATH = 'media/staff-onboarding-poster.jpg';
+
+/** Une vidéo par langue (voix et textes à l'écran traduits) ; le français reste la référence. */
+const ONBOARDING_MEDIA: Record<StaffLocale, { video: string; poster: string }> = {
+  fr: { video: STAFF_ONBOARDING_VIDEO_PATH, poster: STAFF_ONBOARDING_POSTER_PATH },
+  en: { video: 'media/staff-onboarding-en.mp4', poster: 'media/staff-onboarding-poster-en.jpg' },
+};
+
+export const onboardingMedia = (locale: StaffLocale = 'fr') => ONBOARDING_MEDIA[locale] ?? ONBOARDING_MEDIA.fr;
 
 /** Préfixe un chemin de `public/` avec la base Vite (`/` en web, `./` possible en Capacitor). */
 export const publicAssetUrl = (path: string, base = '/'): string =>

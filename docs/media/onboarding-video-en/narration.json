@@ -1,0 +1,26 @@
+{
+  "voice": "Kore",
+  "style": "Read this text in English, with a warm, calm and professional voice, at a natural pace:",
+  "lines": [
+    {
+      "id": "s1",
+      "text": "Welcome to Xeption Staff. The whole store, in your pocket."
+    },
+    {
+      "id": "s2",
+      "text": "Every sale is recorded right away, and the day's total updates."
+    },
+    {
+      "id": "s3",
+      "text": "A credit sale? Every payment is logged, so you always know what's left to pay."
+    },
+    {
+      "id": "s5",
+      "text": "Need a phone's unlock code? Request it here: it arrives faster, and everything is logged."
+    },
+    {
+      "id": "s6",
+      "text": "Last step: on the next screen, link your Telegram to get orders and reminders."
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import { adminUi } from '../shared/adminUi';
 import { useStaffAppOnboarding } from '../../../hooks/admin/useStaffAppOnboarding';
 import StaffAppWelcome from './StaffAppWelcome';
+import { useStaffLocale } from '../../../hooks/useStaffLocale';
 
 type StaffAppOnboardingProps = {
   staffId: string | null | undefined;
@@ -15,6 +16,7 @@ type StaffAppOnboardingProps = {
  */
 const StaffAppOnboarding: React.FC<StaffAppOnboardingProps> = ({ staffId, displayName }) => {
   const onboarding = useStaffAppOnboarding(staffId);
+  const { t } = useStaffLocale();
   if (!onboarding.isNative) return null;
 
   return (
@@ -38,7 +40,7 @@ const StaffAppOnboarding: React.FC<StaffAppOnboardingProps> = ({ staffId, displa
         >
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
-            Compte Telegram non lié : les alertes et la caisse passent par le bot. <u>Lier maintenant</u>
+            {t('banner.notLinked')} <u>{t('banner.linkNow')}</u>
           </span>
         </button>
       )}

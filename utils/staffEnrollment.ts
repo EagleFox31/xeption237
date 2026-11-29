@@ -6,6 +6,7 @@
  * Le serveur a sa propre copie des règles de numéro (`supabase/functions/_shared/staffEnrollment.ts`) :
  * pas d'import croisé Vite ↔ Deno.
  */
+import type { StaffLocale } from './staffI18n';
 
 export const OTP_LENGTH = 6;
 /** Doit rester aligné sur `OTP_RESEND_COOLDOWN_MS` côté Edge Function. */
@@ -133,6 +134,33 @@ export const TUTORIAL_SLIDES: readonly TutorialSlide[] = [
   },
 ];
 
+const TUTORIAL_SLIDES_EN: readonly TutorialSlide[] = [
+  {
+    id: 'welcome',
+    title: 'Welcome to Xeption Staff',
+    body: 'Sales, cash desk, trade-ins and orders: the whole store ERP in your pocket.',
+  },
+  {
+    id: 'cash',
+    title: 'Cash desk and debts',
+    body: 'Record every payment and every debt as it happens. The evening report builds itself.',
+  },
+  {
+    id: 'unlock',
+    title: 'Unlock codes',
+    body: 'For a phone sold on credit, request the unlock code from the app. Never by private message.',
+  },
+  {
+    id: 'telegram',
+    title: 'Stay informed',
+    body: 'Link your Telegram on the next screen: order alerts, reminders and the team group.',
+  },
+];
+
+/** Écrans du tuto dans la langue choisie (mêmes ids et même nombre dans toutes les langues). */
+export const tutorialSlides = (locale: StaffLocale = 'fr'): readonly TutorialSlide[] =>
+  locale === 'en' ? TUTORIAL_SLIDES_EN : TUTORIAL_SLIDES;
+
 /** Transitions de l'enrôlement. Toute action hors de son étape est ignorée (double clic, retour tardif). */
 export const enrollmentReducer = (state: EnrollmentState, action: EnrollmentAction): EnrollmentState => {
   switch (action.type) {
@@ -188,7 +216,23 @@ const ERROR_MESSAGES: Record<string, string> = {
   staff_not_found: 'Profil staff introuvable. Voyez avec la direction.',
 };
 
-export const DEFAULT_ERROR_MESSAGE = 'Connexion impossible pour l’instant. Vérifiez votre réseau et réessayez.';
+const ERROR_MESSAGES_EN: Record<string, string> = {
+  invalid_phone: 'Invalid number. Enter a 9-digit Cameroon number.',
+  invalid_name: 'Enter your name as management registered it.',
+  invalid_code: 'The code has 6 digits.',
+  invalid_or_expired: 'Wrong or expired code. Request a new code.',
+  account_disabled: 'This account is disabled. Please check with management.',
+  device_revoked: 'This device was removed by management.',
+  invalid_store: 'This store is no longer available. Choose another one.',
+  rate_limited: 'Too many attempts. Try again in a few minutes.',
+  staff_not_found: 'Staff profile not found. Please check with management.',
+};
 
-export const enrollmentErrorMessage = (code: string | null | undefined): string =>
-  (code && ERROR_MESSAGES[code]) || DEFAULT_ERROR_MESSAGE;
+export const DEFAULT_ERROR_MESSAGE = 'Connexion impossible pour l’instant. Vérifiez votre réseau et réessayez.';
+const DEFAULT_ERROR_MESSAGE_EN = 'Cannot connect right now. Check your network and try again.';
+
+export const enrollmentErrorMessage = (code: string | null | undefined, locale: StaffLocale = 'fr'): string => {
+  const [messages, fallback] =
+    locale === 'en' ? [ERROR_MESSAGES_EN, DEFAULT_ERROR_MESSAGE_EN] : [ERROR_MESSAGES, DEFAULT_ERROR_MESSAGE];
+  return (code && messages[code]) || fallback;
+};

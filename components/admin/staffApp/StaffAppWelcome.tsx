@@ -5,6 +5,8 @@ import { adminUi } from '../shared/adminUi';
 import { openExternalUrl, openTelegramInPlayStore, takeStaffPhoto } from '../../../services/nativeBridge';
 import { notifyError, notifyInfo } from '../../../utils/notify';
 import type { TelegramLinkStatus } from '../../../utils/staffAppOnboarding';
+import { useStaffLocale } from '../../../hooks/useStaffLocale';
+import StaffLocaleToggle from './StaffLocaleToggle';
 
 type StaffAppWelcomeProps = {
   displayName: string;
@@ -33,6 +35,7 @@ const StaffAppWelcome: React.FC<StaffAppWelcomeProps> = ({
   onDone,
 }) => {
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const { t } = useStaffLocale();
 
   const run = (action: () => Promise<void>, fallback: string) => () => {
     action().catch((error: unknown) => notifyError(errorMessage(error, fallback)));
@@ -40,13 +43,13 @@ const StaffAppWelcome: React.FC<StaffAppWelcomeProps> = ({
 
   const joinBot = run(async () => {
     await onJoinBot();
-    notifyInfo('Telegram ouvert', 'Le lien est valable 10 minutes, une seule fois.');
-  }, 'Association Telegram impossible.');
+    notifyInfo(t('welcome.telegramOpenedTitle'), t('welcome.telegramOpenedBody'));
+  }, t('welcome.errorLink'));
 
   const testCamera = run(async () => {
     const preview = await takeStaffPhoto();
     if (preview) setPhotoPreview(preview);
-  }, 'Appareil photo indisponible.');
+  }, t('welcome.errorCamera'));
 
   const isLinked = linkStatus === 'linked';
 
@@ -60,64 +63,64 @@ const StaffAppWelcome: React.FC<StaffAppWelcomeProps> = ({
     >
       <div className={`${adminUi.surface} w-full max-w-md max-h-[92dvh] overflow-y-auto p-5 space-y-4`}>
         <div>
-          <h2 id="staff-app-welcome-title" className="text-lg font-bold text-white">
-            Bienvenue {displayName}
-          </h2>
-          <p className={adminUi.muted}>
-            Le quotidien (ventes, caisse, stock, alertes) se fait sur le bot Telegram. Cette app sert pour la
-            photo, l'impression et le terrain.
-          </p>
+          <div className="flex items-start justify-between gap-3">
+            <h2 id="staff-app-welcome-title" className="text-lg font-bold text-white">
+              {t('welcome.title', { name: displayName })}
+            </h2>
+            <StaffLocaleToggle className="shrink-0" />
+          </div>
+          <p className={adminUi.muted}>{t('welcome.intro')}</p>
         </div>
 
         <ol className="space-y-3">
           {telegramInstalled === false && (
             <li className={adminUi.hintCard}>
-              <p className={adminUi.body}>1. Installez Telegram sur ce téléphone.</p>
-              <button type="button" className={`${adminUi.btnGhost} mt-2 w-full`} onClick={run(openTelegramInPlayStore, 'Play Store indisponible.')}>
-                <Download className="w-4 h-4" /> Installer Telegram
+              <p className={adminUi.body}>{t('welcome.installTelegram')}</p>
+              <button type="button" className={`${adminUi.btnGhost} mt-2 w-full`} onClick={run(openTelegramInPlayStore, t('welcome.errorPlayStore'))}>
+                <Download className="w-4 h-4" /> {t('welcome.installTelegramCta')}
               </button>
             </li>
           )}
 
           <li className={adminUi.hintCard}>
-            <p className={adminUi.body}>Liez votre compte au bot Xeption.</p>
+            <p className={adminUi.body}>{t('welcome.linkBot')}</p>
             {isLinked ? (
               <p className="mt-2 flex items-center gap-2 text-sm text-emerald-400">
-                <CheckCircle2 className="w-4 h-4" /> Compte Telegram lié
+                <CheckCircle2 className="w-4 h-4" /> {t('welcome.linked')}
               </p>
             ) : (
               <button type="button" className={`${adminUi.btnPrimary} mt-2 w-full`} onClick={joinBot} disabled={isLinking}>
-                <Send className="w-4 h-4" /> {isLinking ? 'Ouverture…' : 'Rejoindre le bot'}
+                <Send className="w-4 h-4" /> {isLinking ? t('welcome.opening') : t('welcome.joinBot')}
               </button>
             )}
           </li>
 
           {staffGroupInviteLink && (
             <li className={adminUi.hintCard}>
-              <p className={adminUi.body}>Rejoignez le groupe de l'équipe.</p>
+              <p className={adminUi.body}>{t('welcome.joinGroup')}</p>
               <button
                 type="button"
                 className={`${adminUi.btnGhost} mt-2 w-full`}
-                onClick={run(() => openExternalUrl(staffGroupInviteLink), 'Lien du groupe indisponible.')}
+                onClick={run(() => openExternalUrl(staffGroupInviteLink), t('welcome.errorGroup'))}
               >
-                <Users className="w-4 h-4" /> Rejoindre le groupe staff
+                <Users className="w-4 h-4" /> {t('welcome.joinGroupCta')}
               </button>
             </li>
           )}
 
           <li className={adminUi.hintCard}>
-            <p className={adminUi.body}>Vérifiez l'appareil photo (autorisation Android).</p>
+            <p className={adminUi.body}>{t('welcome.camera')}</p>
             <button type="button" className={`${adminUi.btnGhost} mt-2 w-full`} onClick={testCamera}>
-              <Camera className="w-4 h-4" /> Tester l'appareil photo
+              <Camera className="w-4 h-4" /> {t('welcome.cameraCta')}
             </button>
             {photoPreview && (
-              <img src={photoPreview} alt="Photo de test" className="mt-2 w-24 h-24 object-cover rounded-md border border-white/15" />
+              <img src={photoPreview} alt={t('welcome.cameraPreview')} className="mt-2 w-24 h-24 object-cover rounded-md border border-white/15" />
             )}
           </li>
         </ol>
 
         <button type="button" className={`${adminUi.btnGhost} w-full`} onClick={onDone}>
-          {isLinked ? 'Terminer' : 'Plus tard'}
+          {isLinked ? t('welcome.finish') : t('welcome.later')}
         </button>
       </div>
     </div>,

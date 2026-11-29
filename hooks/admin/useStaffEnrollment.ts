@@ -17,6 +17,7 @@ import {
 } from '../../services/staffEnrollmentService';
 import { getNativePlatform } from '../../services/nativeBridge';
 import { notifyInfo } from '../../utils/notify';
+import { useStaffLocale } from '../useStaffLocale';
 
 const newDeviceId = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -33,7 +34,9 @@ export const getStaffDeviceId = (): string => getOrCreateDeviceId(window.localSt
 export function useStaffEnrollment(onFinished: () => void) {
   const [state, dispatch] = useReducer(enrollmentReducer, initialEnrollmentState);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { locale, t } = useStaffLocale();
+  // Code d'erreur (pas le texte) : changer de langue retraduit l'erreur affichée.
+  const [errorCode, setError] = useState<string | null | undefined>(undefined);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const nameRef = useRef('');
 
@@ -43,11 +46,11 @@ export function useStaffEnrollment(onFinished: () => void) {
 
   const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
-    setError(null);
+    setError(undefined);
     try {
       await action();
     } catch (err) {
-      setError(enrollmentErrorMessage(err instanceof EnrollmentError ? err.code : null));
+      setError(err instanceof EnrollmentError ? err.code : null);
     } finally {
       setBusy(false);
     }
@@ -56,8 +59,8 @@ export function useStaffEnrollment(onFinished: () => void) {
   const sendCode = useCallback(
     (name: string, rawPhone: string) => {
       const phone = normalizeCameroonPhone(rawPhone);
-      if (!phone) return setError(enrollmentErrorMessage('invalid_phone'));
-      if (name.trim().length < 2) return setError(enrollmentErrorMessage('invalid_name'));
+      if (!phone) return setError('invalid_phone');
+      if (name.trim().length < 2) return setError('invalid_name');
       nameRef.current = name.trim();
       void run(async () => {
         await requestEnrollmentCode(nameRef.current, phone);
@@ -78,7 +81,7 @@ export function useStaffEnrollment(onFinished: () => void) {
 
   const verifyCode = useCallback(
     (code: string) => {
-      if (!state.phone || !isCompleteOtp(code)) return setError(enrollmentErrorMessage('invalid_code'));
+      if (!state.phone || !isCompleteOtp(code)) return setError('invalid_code');
       const phone = state.phone;
       void run(async () => {
         const verified = await verifyEnrollmentCode(phone, code);
@@ -98,21 +101,21 @@ export function useStaffEnrollment(onFinished: () => void) {
         platform: getNativePlatform(),
       });
       if (storeMismatch) {
-        notifyInfo('Boutique notée', 'La direction verra que vous travaillez dans une autre boutique que prévu.');
+        notifyInfo(t('store.mismatchTitle'), t('store.mismatchBody'));
       }
       dispatch({ type: 'STORE_CONFIRMED' });
     });
-  }, [run, selectedStoreId]);
+  }, [run, selectedStoreId, t]);
 
   return {
     state,
     busy,
-    error,
+    error: errorCode === undefined ? null : enrollmentErrorMessage(errorCode, locale),
     selectedStoreId,
     setSelectedStoreId,
     finishSplash: useCallback(() => dispatch({ type: 'SPLASH_DONE' }), []),
     changeNumber: useCallback(() => {
-      setError(null);
+      setError(undefined);
       dispatch({ type: 'CHANGE_NUMBER' });
     }, []),
     sendCode,

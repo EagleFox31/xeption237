@@ -222,3 +222,17 @@ MÊME URL pour de vrais clients — l'env `LOCK_PAY_APK_URL` permet de basculer 
 - **Déployé** : `telegram-bot-entry` sur `tawnusmfyvugqczaydat` (`--no-verify-jwt --use-api`). **Live.** Feu vert user « Oui, déploie » dans le chat.
 - **Verrou** : le commit n'est **pas poussé** (branche locale), et le prod tourne donc sur du code non encore sur le remote → pousser la branche pour aligner git/prod.
 - **Prochaine étape** : push branche + PR ; test QR depuis le téléphone cible (peer lock-pay-android) ; réserve = APK debug, basculer sur l'APK signé via `LOCK_PAY_APK_URL` sans redéploiement.
+
+## 2026-11-30 18:41 — Fix « Service indisponible » menu 🔒 Lock-Pay (schéma PostgREST)
+- **Symptôme** : clic sur 🔒 Lock-Pay → « Service indisponible » **sur tout le menu**, depuis toujours (jamais marché en prod, confirmé par le user). Pas une régression du bouton download (commit 7e52752).
+- **Cause racine** (preuve dure, probe REST service_role) : le schéma isolé `lock_pay` n'était **pas exposé à PostgREST** → `PGRST106 "Invalid schema: lock_pay. Only the following schemas are exposed: public, graphql_public"`. Donc **toute** requête `supabase.schema("lock_pay")...` des 6 écrans tombait dans `serviceUnavailable`. Routing `nav:lockpay` et handlers OK ; code déployé == testé.
+- **Masqué dans les logs** : les 6 branches `if (error) return serviceUnavailable(homeRow)` de `telegramLockPay.ts` ne loggaient pas l'erreur → rien de visible côté `telegram-bot-entry`.
+- **Fix appliqué en prod** (config DB, feu vert user « go ») : `ALTER ROLE authenticator SET pgrst.db_schemas='public, graphql_public, lock_pay'` + `NOTIFY pgrst,'reload config'` puis `'reload schema'`. **Vérifié** : service_role lit `lock_pay.device` (200) ; anon reste **401 "permission denied for schema lock_pay"** (droits verrouillés + RLS actif sur les 6 tables → isolation intacte). **Le menu marche sans redéploiement de fonction.**
+- **Verrou / durabilité** : le réglage est posé via `ALTER ROLE authenticator` (persistant). ⚠️ À **mirrorer dans le Dashboard Supabase → Settings → API → Exposed schemas** (ajouter `lock_pay`) pour qu'une resync de config ne le réécrase pas. Non encore fait au dashboard.
+- **Code non déployé / non commité** : ajout de `console.error` sur `serviceUnavailable(homeRow, context, error)` + les 6 appels `if (error)` dans `supabase/functions/_shared/telegramLockPay.ts` (diagnosticabilité future). **Déploiement bloqué** par le classifieur (pas de go explicite pour un nouveau deploy). **Prochaine étape** : accord user → redéployer `telegram-bot-entry` + committer ce changement (+ pousser). Le fix lui-même (DB) ne dépend pas de ce deploy.
+
+## 2026-11-30 18:50 — Logging déployé + commité
+- **Commit** `beb3a3e` (claude/lock-pay-backend-01b66c) : `console.error` sur `serviceUnavailable(homeRow, context, error)` + les 6 branches `if (error)` de `telegramLockPay.ts`.
+- **Déployé** : `telegram-bot-entry` sur `tawnusmfyvugqczaydat` (`--no-verify-jwt --use-api`). Live. Feu vert user « Déploie + commit ».
+- **Non poussé** : commits `beb3a3e` (+ ce docs) sur la branche locale, pas encore sur le remote → pousser pour aligner git/remote.
+- **Reste** : mirrorer `lock_pay` dans Dashboard Supabase → Settings → API → Exposed schemas (durabilité). Re-test du clic 🔒 Lock-Pay → QR → install (peer lock-pay-android).

@@ -250,3 +250,10 @@ MÊME URL pour de vrais clients — l'env `LOCK_PAY_APK_URL` permet de basculer 
 ## 2026-11-30 19:30 — Commité (corrige « non commité » ci-dessus)
 - **Commits** (branche `claude/lock-pay-backend-01b66c`, non poussée) : `ee251b8` `feat(lock-pay): enrôlement 2 scans côté bot + edge (deviceId verbatim)` (5 fichiers code/tests) + `d4a62a1` `docs(passation)`.
 - **Toujours non déployé** : `enroll_device` + `telegram-bot-entry` à redéployer (`--no-verify-jwt --use-api`) au feu vert user. Branche à pousser. Peer lock-pay-android : moitié app livrée (commit c5c49f9, APK debug publié VPS, sha 4afc9d01). Prochaine étape = test bout-en-bout téléphone → bot → QR PROV1.
+
+## 2026-11-30 19:34 — Poussé + déployé (go user)
+- **Branche poussée** : `claude/lock-pay-backend-01b66c` → origin (`20c7162..3d97274`). Pas de PR ouverte.
+- **Déployé** sur `tawnusmfyvugqczaydat` (`--no-verify-jwt --use-api`) : `enroll_device` (deviceId verbatim + upsert ré-enrôlement) ET `telegram-bot-entry` (funnel bot étape identity). **Live.**
+- **État** : flux enrôlement 2 scans complet en prod (app + bot + edge). Reste = test bout-en-bout réel téléphone → clic 🔒 Lock-Pay → étape identity → scan QR identité → PROV1 → install (peer lock-pay-android, APK debug c5c49f9/sha 4afc9d01). 
+- **Verrou durabilité connu** : mirror Dashboard Supabase → Settings → API → Exposed schemas (`lock_pay`) toujours à faire (réglage posé via ALTER ROLE authenticator, pourrait être réécrasé par une resync config dashboard).
+- **Follow-ups ouverts** : presets cumulables (boutons digits/durées/devise) du contrat non faits ; migration additive si android_release/app_version requêtables voulus ; 15 suites React en échec de chargement (lucide-react) pré-existantes, hors Lock-Pay.

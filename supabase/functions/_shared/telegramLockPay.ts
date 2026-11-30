@@ -129,7 +129,10 @@ export function mapUnlockError(status: number, errorCode?: string): string {
   }
 }
 
-function serviceUnavailable(homeRow: InlineButton[]): Screen {
+function serviceUnavailable(homeRow: InlineButton[], context?: string, error?: unknown): Screen {
+  // Garder la trace serveur : l'écran ne montre qu'un message générique, mais sans ce log
+  // une erreur PostgREST (schéma non exposé, droits, etc.) reste invisible dans les logs.
+  if (error !== undefined) console.error(`[lock_pay] ${context ?? "requête"} a échoué:`, error);
   return { text: "Service indisponible.", reply_markup: { inline_keyboard: [homeRow] } };
 }
 
@@ -149,7 +152,7 @@ export async function screenLockPayDevices(
     .order("created_at", { ascending: false })
     .limit(LOCK_PAY_DEVICE_LIMIT);
 
-  if (error) return serviceUnavailable(homeRow);
+  if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
 
   // Enrôler un nouvel appareil à échéancier (crée device + QR de provisioning via l'edge enroll_device).
   const enrollRow: InlineButton[] = [{ text: "➕ Enrôler un appareil", callback_data: "nav:lp_enroll" }];
@@ -205,7 +208,7 @@ export async function screenLockPayDevice(
     .eq("id", deviceId)
     .maybeSingle();
 
-  if (error) return serviceUnavailable(homeRow);
+  if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
   if (!device) {
     return {
       text: "❌ Appareil introuvable.",
@@ -405,7 +408,7 @@ export async function screenLockPayBlockConfirm(
     .eq("id", deviceId)
     .maybeSingle();
 
-  if (error) return serviceUnavailable(homeRow);
+  if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
   if (!device) {
     return { text: "❌ Appareil introuvable.", reply_markup: { inline_keyboard: [back, homeRow] } };
   }
@@ -461,7 +464,7 @@ export async function actionLockPayBlock(
     .eq("id", deviceId)
     .maybeSingle();
 
-  if (error) return serviceUnavailable(homeRow);
+  if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
   if (!device) {
     return { text: "❌ Appareil introuvable.", reply_markup: { inline_keyboard: [done, homeRow] } };
   }
@@ -526,7 +529,7 @@ export async function screenLockPayMarkPaidConfirm(
     .eq("id", installmentId)
     .maybeSingle();
 
-  if (error) return serviceUnavailable(homeRow);
+  if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
   if (!inst) {
     return { text: "❌ Échéance introuvable.", reply_markup: { inline_keyboard: [homeRow] } };
   }
@@ -582,7 +585,7 @@ export async function actionLockPayMarkPaid(
     .eq("id", installmentId)
     .maybeSingle();
 
-  if (error) return serviceUnavailable(homeRow);
+  if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
   if (!inst) {
     return { text: "❌ Échéance introuvable.", reply_markup: { inline_keyboard: [done, homeRow] } };
   }

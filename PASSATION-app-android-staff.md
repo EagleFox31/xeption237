@@ -207,3 +207,10 @@
 - `feat/staff-app-enrollment` est poussée sur origin (13 commits d'avance sur main, upstream configuré).
 - **PR pas encore ouverte** : `gh` répond « Bad credentials ». Il faut que l'utilisateur lance `gh auth login` dans son terminal, puis il faudra ouvrir la PR vers main (base : la branche par défaut), avec la section « RAIDER review ».
 - Toujours hors commit, volontairement : `android/*.gradle`, `public/sitemap.xml`, `qr-app-staff.png`.
+
+## 2026-11-30 13:32 — PR #75 mise à jour (corrige l'entrée précédente)
+
+- Il n'y a pas de nouvelle PR : la PR #75 existait déjà, sur `claude/dazzling-hodgkin-8d6259`. Cette branche a été avancée en fast-forward jusqu'à la tête de `feat/staff-app-enrollment`, et le titre et la description ont été mis à jour (enrôlement WhatsApp, vidéo, FR/EN, RAIDER review).
+- Preuve locale : vitest, 93 fichiers et 1109 tests verts.
+- Le check Vercel est rouge parce que le compte Vercel est bloqué (« Account is blocked »). Le code n'est pas en cause.
+- Les deux branches distantes pointent sur le même commit. Pour la suite, pousser sur `claude/dazzling-hodgkin-8d6259` (la tête de la PR).

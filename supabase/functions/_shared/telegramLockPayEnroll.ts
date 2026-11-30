@@ -16,7 +16,7 @@
  * Testable : toutes les dépendances (Supabase, fetch, base d'URL, secret) sont injectées. La logique
  * pure (validation, répartition, payload) vit dans `./lockPayEnroll.ts` (importable par Vitest).
  */
-import { toDataURL as qrToDataURL } from "https://esm.sh/qrcode@1.5.4";
+import { qrPngBytes } from "./lockPayQr.ts";
 import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from "./lockPayCode.ts";
 import type { InlineButton, Screen, StaffMember } from "./telegramCashScreens.ts";
 import { formatXaf, maskImei } from "./telegramLockPay.ts";
@@ -339,15 +339,6 @@ export async function screenEnrollConfirm(
 
 // ── Confirmation : appel de l'edge + QR ──────────────────────────────────────
 
-/** Décode une data-URL `data:image/png;base64,…` en octets. */
-function dataUrlToBytes(dataUrl: string): Uint8Array {
-  const base64 = (dataUrl.split(",")[1] ?? "");
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
 function confirmFail(text: string, deps: EnrollDeps): EnrollConfirmResult {
   return { screen: { text, reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] } } };
 }
@@ -420,12 +411,7 @@ export async function actionEnrollConfirm(
   // Génère le QR (le payload — donc le secret — vit UNIQUEMENT dans les pixels de l'image).
   let bytes: Uint8Array;
   try {
-    const dataUrl: string = await qrToDataURL(payload, {
-      margin: 2,
-      width: 512,
-      errorCorrectionLevel: "M",
-    });
-    bytes = dataUrlToBytes(dataUrl);
+    bytes = await qrPngBytes(payload);
   } catch (error) {
     console.error("[lock_pay] qr generation failed", error);
     // L'appareil est bien créé côté serveur ; on évite de laisser un brouillon fantôme.

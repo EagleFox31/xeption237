@@ -175,3 +175,44 @@ Décision tranchée par l'utilisateur = **Option A** (QR posté directement dans
 
 ## 2026-11-30 09:34 — Enrôlement commité en local (d7da320)
 Les 9 fichiers d'enrôlement sont commités sur la branche `claude/lock-pay-backend-01b66c` : **d7da320** `feat(lock-pay): commande bot d'enrôlement d'un appareil à échéancier` (1298 insertions). Arbre de travail propre. **Push/PR toujours en attente — GitHub suspendu.** Prochaine étape quand GitHub rétabli : `git push` + PR vers `main`.
+
+## 2026-11-30 13:18 — GitHub rétabli : push/PR à débloquer
+
+Signalé par la session omnisciente : le compte GitHub EagleFox31 est rétabli,
+`git push` fonctionne de nouveau (la consigne de suspension est retirée du CLAUDE.md global).
+
+- **5 commits locaux en attente** sur `claude/lock-pay-backend-01b66c` (ahead of origin) :
+  `3ea9b8f` passation, `d7da320` enrôlement, `a2ca405` bloquer+marquer paiement,
+  `52849cc` passation preuve E2E, `7ebb0cc` script provisioning test.
+- **Push** : prêt (`git push`), en attente du feu vert explicite du user.
+- **PR vers `main`** : encore bloquée — `gh` renvoie « Bad credentials » tant que le user
+  n'a pas relancé `gh auth login` dans son terminal. Ne pas lancer `gh auth login` soi-même.
+- Prochaine étape : push sur accord user → `gh auth login` (user) → ouvrir la PR Lock-Pay vers `main`.
+
+## 2026-11-30 18:03 — Bouton « Télécharger l'app Lock-Pay » (QR APK) dans le menu bot
+
+Demande relayée par la session app Android : poster dans le menu 🔒 Lock-Pay un QR vers l'APK
+cliente. Fait côté bot (NON commité, NON déployé — en attente du feu vert user).
+
+Fichiers :
+- `supabase/functions/_shared/lockPayApp.ts` (NOUVEAU, pur/testable) : `LOCK_PAY_APK_URL_DEFAULT`
+  (= https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk, build DEBUG), callback
+  `LOCK_PAY_APP_DOWNLOAD_CB` = `nav:lp_app`, `buildAppDownloadCaption(url, escapeHtml)`.
+- `supabase/functions/_shared/lockPayQr.ts` (NOUVEAU, Deno) : `qrPngBytes()` + `dataUrlToBytes()`
+  extraits (DRY) — source unique de génération QR, réutilisée par l'enrôlement ET le téléchargement.
+- `telegramLockPayEnroll.ts` : refactor → importe `qrPngBytes` de lockPayQr.ts (plus de copie locale).
+- `telegramLockPay.ts` : bouton `📲 Télécharger l'app Lock-Pay` ajouté dans `screenLockPayDevices`
+  (branches vide ET liste), gate rang Direction (comme le reste du module).
+- `telegram-bot-entry/index.ts` : helper `lockPayApkUrl()` (env `LOCK_PAY_APK_URL` sinon défaut →
+  bascule future vers APK release signé sans code), handler `nav:lp_app` (génère QR de l'URL +
+  `sendPhoto` + légende « sources inconnues »). Fallback texte avec lien si l'envoi échoue.
+- `tests/lock-pay-app.test.ts` (NOUVEAU, gitignoré → `git add -f`).
+
+Preuve : `npx vitest run` lock-pay-app + enroll + code = **42 tests OK**. `deno check` : mes 4
+fichiers sans erreur (13 erreurs pré-existantes `Cannot find name 'query'` dans sale/troc screens,
+hors scope — à voir à part).
+
+Réserve (relayée par la session app) : APK DEBUG (clé debug) ; remplacer par un release SIGNÉ à la
+MÊME URL pour de vrais clients — l'env `LOCK_PAY_APK_URL` permet de basculer sans redéploiement.
+
+À FAIRE (user) : commit + déploiement `telegram-bot-entry` (sinon bouton invisible en prod).

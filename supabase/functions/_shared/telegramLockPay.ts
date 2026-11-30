@@ -13,6 +13,7 @@
  * autorisé, dans sa discussion privée, pour être dicté/transmis au client.
  */
 import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from "./lockPayCode.ts";
+import { LOCK_PAY_APP_DOWNLOAD_CB } from "./lockPayApp.ts";
 import type { InlineButton, Screen, StaffMember } from "./telegramCashScreens.ts";
 
 /** Canal d'émission du code tracé dans l'audit (doit rester dans la liste autorisée du schéma). */
@@ -152,6 +153,8 @@ export async function screenLockPayDevices(
 
   // Enrôler un nouvel appareil à échéancier (crée device + QR de provisioning via l'edge enroll_device).
   const enrollRow: InlineButton[] = [{ text: "➕ Enrôler un appareil", callback_data: "nav:lp_enroll" }];
+  // Poster un QR pour installer l'app cliente sur le téléphone à équiper (QR géré par le routeur).
+  const appRow: InlineButton[] = [{ text: "📲 Télécharger l'app Lock-Pay", callback_data: LOCK_PAY_APP_DOWNLOAD_CB }];
 
   const rows = (data ?? []) as LockPayDeviceRow[];
   if (rows.length === 0) {
@@ -159,7 +162,7 @@ export async function screenLockPayDevices(
       text:
         "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
         "<i>Aucun appareil actif à débloquer pour le moment.</i>",
-      reply_markup: { inline_keyboard: [enrollRow, homeRow] },
+      reply_markup: { inline_keyboard: [enrollRow, appRow, homeRow] },
     };
   }
 
@@ -180,7 +183,7 @@ export async function screenLockPayDevices(
       "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
       "Choisissez l'appareil à débloquer après paiement :\n\n" +
       lines.join("\n"),
-    reply_markup: { inline_keyboard: [enrollRow, ...buttons, homeRow] },
+    reply_markup: { inline_keyboard: [enrollRow, appRow, ...buttons, homeRow] },
   };
 }
 

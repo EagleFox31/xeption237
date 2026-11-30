@@ -104,6 +104,8 @@ import {
   type EnrollDeps,
   type EnrollStep
 } from "../_shared/telegramLockPayEnroll.ts";
+import { qrPngBytes } from "../_shared/lockPayQr.ts";
+import { LOCK_PAY_APK_URL_DEFAULT, buildAppDownloadCaption } from "../_shared/lockPayApp.ts";
 import { handleDigestAckCallback } from "../_shared/telegramDigestAck.ts";
 import { handleOrderActionCallback, type OrderRpcAction } from "../_shared/telegramOrderActions.ts";
 
@@ -3158,6 +3160,11 @@ function lockPayDeps(): LockPayDeps {
   };
 }
 
+/** URL de l'APK Lock-Pay : env `LOCK_PAY_APK_URL` (ex. bascule vers l'APK release signé) sinon défaut. */
+function lockPayApkUrl(): string {
+  return (Deno.env.get("LOCK_PAY_APK_URL") ?? "").trim() || LOCK_PAY_APK_URL_DEFAULT;
+}
+
 const screenLockPayDevices = (staff: StaffMember) => screenLockPayDevicesExt(staff, lockPayDeps());
 const screenLockPayDevice = (staff: StaffMember, deviceId: string) => screenLockPayDeviceExt(staff, deviceId, lockPayDeps());
 const actionGenerateUnlockCode = (staff: StaffMember, deviceId: string, durationDays: number) =>
@@ -3818,6 +3825,32 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
   } else if (action === "lockpay") {
     // Déblocage Lock-Pay : réservé à la direction (émet un code offline contre paiement).
     screen = staff.rank >= RANK_DIRECTION ? await screenLockPayDevices(staff) : deniedScreen();
+  } else if (action === "lp_app") {
+    // Poste un QR de l'URL (publique) d'installation de l'app cliente sur le téléphone à équiper.
+    if (staff.rank < RANK_DIRECTION) {
+      screen = deniedScreen();
+    } else {
+      const url = lockPayApkUrl();
+      let photoOk = true;
+      try {
+        const bytes = await qrPngBytes(url);
+        await sendPhoto(chatId, bytes, buildAppDownloadCaption(url, escapeHtml));
+      } catch (e) {
+        photoOk = false;
+        console.error("[lock_pay] app QR sendPhoto failed", (e as Error)?.message);
+      }
+      screen = photoOk
+        ? {
+            text:
+              "📲 <b>QR d'installation ci-dessus</b>\n\n" +
+              "Faites-le scanner sur le téléphone à équiper, ou transmettez le lien au client.",
+            reply_markup: { inline_keyboard: [[{ text: "🔒 Lock-Pay", callback_data: "nav:lockpay" }], homeRow] }
+          }
+        : {
+            text: `⚠️ Envoi du QR impossible. Lien direct :\n${escapeHtml(url)}`,
+            reply_markup: { inline_keyboard: [[{ text: "🔒 Lock-Pay", callback_data: "nav:lockpay" }], homeRow] }
+          };
+    }
   } else if (action === "lp_dev") {
     screen = staff.rank >= RANK_DIRECTION ? await screenLockPayDevice(staff, parts[2] ?? "") : deniedScreen();
   } else if (action === "lp_gen") {

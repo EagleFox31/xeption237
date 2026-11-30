@@ -216,3 +216,9 @@ Réserve (relayée par la session app) : APK DEBUG (clé debug) ; remplacer par 
 MÊME URL pour de vrais clients — l'env `LOCK_PAY_APK_URL` permet de basculer sans redéploiement.
 
 À FAIRE (user) : commit + déploiement `telegram-bot-entry` (sinon bouton invisible en prod).
+
+## 2026-11-30 18:28 — Déploiement bouton « Télécharger l'app Lock-Pay »
+- **Commit** `7e52752` (claude/lock-pay-backend-01b66c, **non poussé**) : bouton bot `nav:lp_app` dans le menu 🔒 Lock-Pay → poste un QR de l'URL APK + légende (lien, sources inconnues). Modules `lockPayApp.ts` (config/légende pures) + `lockPayQr.ts` (QR PNG, réutilisé par l'enrôlement) ; `telegram-bot-entry` handler gardé `RANK_DIRECTION`, URL surchargeable par env `LOCK_PAY_APK_URL` (défaut = APK debug `sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk`). Test `tests/lock-pay-app.test.ts` (force-add).
+- **Déployé** : `telegram-bot-entry` sur `tawnusmfyvugqczaydat` (`--no-verify-jwt --use-api`). **Live.** Feu vert user « Oui, déploie » dans le chat.
+- **Verrou** : le commit n'est **pas poussé** (branche locale), et le prod tourne donc sur du code non encore sur le remote → pousser la branche pour aligner git/prod.
+- **Prochaine étape** : push branche + PR ; test QR depuis le téléphone cible (peer lock-pay-android) ; réserve = APK debug, basculer sur l'APK signé via `LOCK_PAY_APK_URL` sans redéploiement.

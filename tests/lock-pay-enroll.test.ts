@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CURRENCY,
+  DEVID_PAYLOAD_PREFIX,
   INSTALLMENT_COUNT_CHOICES,
   PROV_PAYLOAD_PREFIX,
   buildProvPayload,
+  isLikelyUuid,
   parseAmountXaf,
+  parseDeviceIdentity,
   parseInstallmentCount,
   splitInstallments,
   validateImei,
@@ -175,6 +178,53 @@ describe('parseAmountXaf', () => {
     expect(parseAmountXaf('')).toBeNull();
     expect(parseAmountXaf('abc')).toBeNull();
     expect(parseAmountXaf('0')).toBeNull();
+  });
+});
+
+describe('isLikelyUuid', () => {
+  it('accepte un UUID 8-4-4-4-12 (quelle que soit la casse)', () => {
+    expect(isLikelyUuid('11111111-2222-3333-4444-555555555555')).toBe(true);
+    expect(isLikelyUuid('3F2A9C7B-1D4E-4A6B-8C9D-0E1F2A3B4C5D')).toBe(true);
+    expect(isLikelyUuid('  11111111-2222-3333-4444-555555555555  ')).toBe(true);
+  });
+
+  it('refuse tout ce qui n\'est pas un UUID', () => {
+    expect(isLikelyUuid('not-a-uuid')).toBe(false);
+    expect(isLikelyUuid('11111111222233334444555555555555')).toBe(false); // sans tirets
+    expect(isLikelyUuid('11111111-2222-3333-4444-5555555555')).toBe(false); // trop court
+    expect(isLikelyUuid('11111111-2222-3333-4444-55555555555g')).toBe(false); // hex invalide
+    expect(isLikelyUuid('')).toBe(false);
+  });
+});
+
+describe('parseDeviceIdentity — QR LOCKPAY-DEVID1 affiché par le téléphone', () => {
+  it('parse les 5 champs et renvoie le deviceId VERBATIM', () => {
+    const text = `${DEVID_PAYLOAD_PREFIX}|${DEVICE_ID}|Samsung SM-A125F|13|0.1.0`;
+    expect(parseDeviceIdentity(text)).toEqual({
+      deviceId: DEVICE_ID,
+      model: 'Samsung SM-A125F',
+      androidRelease: '13',
+      appVersion: '0.1.0',
+    });
+  });
+
+  it('tolère les espaces de bord et les retours en fin de payload', () => {
+    const text = `  ${DEVID_PAYLOAD_PREFIX}|${DEVICE_ID}|iPhone 13|16|2.0.3\n`;
+    expect(parseDeviceIdentity(text)?.deviceId).toBe(DEVICE_ID);
+    expect(parseDeviceIdentity(text)?.model).toBe('iPhone 13');
+  });
+
+  it('rejette un préfixe erroné, un mauvais nombre de champs ou un deviceId non-UUID', () => {
+    expect(parseDeviceIdentity(`LOCKPAY-PROV1|${DEVICE_ID}|m|13|1.0`)).toBeNull(); // mauvais préfixe
+    expect(parseDeviceIdentity(`${DEVID_PAYLOAD_PREFIX}|${DEVICE_ID}|m|13`)).toBeNull(); // 4 champs
+    expect(parseDeviceIdentity(`${DEVID_PAYLOAD_PREFIX}|${DEVICE_ID}|m|13|1.0|extra`)).toBeNull(); // 6 champs
+    expect(parseDeviceIdentity(`${DEVID_PAYLOAD_PREFIX}|not-a-uuid|Samsung A15|13|1.0`)).toBeNull();
+    expect(parseDeviceIdentity('')).toBeNull();
+  });
+
+  it('rejette un modèle vide ou trop court (< 2 caractères)', () => {
+    expect(parseDeviceIdentity(`${DEVID_PAYLOAD_PREFIX}|${DEVICE_ID}||13|1.0`)).toBeNull();
+    expect(parseDeviceIdentity(`${DEVID_PAYLOAD_PREFIX}|${DEVICE_ID}|A|13|1.0`)).toBeNull();
   });
 });
 

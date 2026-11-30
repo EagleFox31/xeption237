@@ -17,6 +17,51 @@ import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from "./lockPayCode.ts
 export const PROV_PAYLOAD_PREFIX = "LOCKPAY-PROV1";
 export const DEFAULT_CURRENCY = "XAF";
 
+/** Préfixe du QR d'identité AFFICHÉ par le téléphone neuf (écran « Étape 1 »), sans aucun secret. */
+export const DEVID_PAYLOAD_PREFIX = "LOCKPAY-DEVID1";
+
+export interface DeviceIdentity {
+  /** UUID stable généré et persisté par le téléphone. Devient la clé de l'appareil (device.id). */
+  deviceId: string;
+  /** Modèle lisible, ex. « Samsung SM-A125F » (déjà assaini côté app : aucun `|`). */
+  model: string;
+  /** Version Android, ex. « 13 » (libre, informatif). */
+  androidRelease: string;
+  /** Version de l'app, ex. « 0.1.0 » (libre, informatif). */
+  appVersion: string;
+}
+
+/**
+ * Valide un UUID (8-4-4-4-12 hex). Le `deviceId` DOIT en être un : la colonne `lock_pay.device.id`
+ * est de type `uuid`, un insert avec un id non-UUID serait rejeté par Postgres à l'exécution.
+ */
+export function isLikelyUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value ?? "").trim());
+}
+
+/**
+ * Parse le QR d'identité `LOCKPAY-DEVID1|{deviceId}|{model}|{androidRelease}|{appVersion}`.
+ * Réplique le parseur de référence de l'app (DeviceIdentity.kt) : split sur `|`, préfixe exact,
+ * 5 champs. En plus, on exige un `deviceId` au format UUID (contrainte DB : device.id est `uuid`).
+ * Renvoie null si le payload n'est pas un identity valide (l'opérateur bascule alors en saisie manuelle).
+ *
+ * CONTRAINTE CRITIQUE : le `deviceId` ici est repris VERBATIM par le backend — comme clé
+ * d'enregistrement de l'appareil ET comme deviceId signé dans le HMAC des codes de déblocage.
+ * Ne jamais en forger un autre, sinon aucun code ne débloquera l'appareil.
+ */
+export function parseDeviceIdentity(text: string): DeviceIdentity | null {
+  const parts = String(text ?? "").trim().split("|");
+  if (parts.length !== 5) return null;
+  if (parts[0] !== DEVID_PAYLOAD_PREFIX) return null;
+  const deviceId = parts[1].trim();
+  const model = parts[2].trim();
+  const androidRelease = parts[3].trim();
+  const appVersion = parts[4].trim();
+  if (!isLikelyUuid(deviceId)) return null;
+  if (model.length < 2) return null;
+  return { deviceId, model, androidRelease, appVersion };
+}
+
 /** Nombres de tranches proposés par le bot (boutons). 1 = paiement comptant tracé. */
 export const INSTALLMENT_COUNT_CHOICES = [1, 2, 3, 4, 6] as const;
 

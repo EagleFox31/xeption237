@@ -97,8 +97,12 @@ describe("screenLockPayDevices", () => {
     expect(screen.text).toContain("Client A");
     expect(screen.text).toContain("…3809");
     const kb = screen.reply_markup.inline_keyboard!;
-    expect(kb[0][0].callback_data).toBe("nav:lp_dev:dev-1");
-    expect(kb[1][0].callback_data).toBe("nav:lp_dev:dev-2");
+    // L'écran commence par une action « Enrôler » puis « Télécharger l'app » ; les boutons appareil
+    // suivent (un par appareil). On matche par callback_data pour rester robuste à l'ordre des en-têtes.
+    expect(kb[0][0].callback_data).toBe("nav:lp_enroll");
+    const deviceCbs = kb.flat().map((b) => b.callback_data);
+    expect(deviceCbs).toContain("nav:lp_dev:dev-1");
+    expect(deviceCbs).toContain("nav:lp_dev:dev-2");
   });
 
   it("affiche un message vide quand aucun appareil", async () => {

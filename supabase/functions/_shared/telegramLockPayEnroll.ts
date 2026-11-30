@@ -23,6 +23,7 @@ import { formatXaf, maskImei } from "./telegramLockPay.ts";
 import {
   INSTALLMENT_COUNT_CHOICES,
   parseAmountXaf,
+  parseDeviceIdentity,
   parseInstallmentCount,
   splitInstallments,
   validateImei,
@@ -32,6 +33,7 @@ import {
 
 /** Étapes de la saisie guidée. Les 5 premières sont des réponses texte (force_reply + tag `#LPE:`). */
 export type EnrollStep =
+  | "identity"
   | "customer_ref"
   | "customer_name"
   | "model"
@@ -44,7 +46,15 @@ export type EnrollStep =
 const LPE_TAG_PREFIX = "#LPE:";
 
 /** Étapes texte valides pour le tag (count/confirm passent par des boutons, pas par une réponse). */
-const TEXT_STEPS: EnrollStep[] = ["customer_ref", "customer_name", "model", "imei", "total"];
+const TEXT_STEPS: EnrollStep[] = ["identity", "customer_ref", "customer_name", "model", "imei", "total"];
+
+/** Valeurs tapées par l'opérateur pour sauter le scan d'identité et saisir à la main. */
+const SKIP_IDENTITY_TOKENS = new Set(["-", "skip", "passer", "manuel", "manuelle"]);
+
+/** Invite « référence client », réutilisée après le scan d'identité comme en saisie manuelle. */
+const REF_PROMPT =
+  "<b>Référence client</b>\n" +
+  "Un identifiant interne (numéro de dossier, téléphone, code vendeur…).";
 
 export interface EnrollDeps {
   /** Client Supabase service_role (lecture/écriture du schéma lock_pay). */
@@ -71,6 +81,11 @@ interface EnrollDraft {
   imei?: string;
   total_price_xaf?: number;
   installment_count?: number;
+  /** Enrôlement « 2 scans » : UUID d'identité proposé par le téléphone, repris VERBATIM. */
+  device_id?: string;
+  /** Informatif (support/dashboard), issu du QR d'identité. */
+  android_release?: string;
+  app_version?: string;
 }
 
 /** Résultat d'une confirmation : écran de synthèse + (si succès) le QR à poster en photo. */
@@ -93,7 +108,7 @@ function serviceUnavailable(deps: EnrollDeps): Screen {
 
 /** Détecte une réponse à un prompt d'enrôlement et renvoie l'étape concernée (ou null). */
 export function parseLpeTag(text: string): EnrollStep | null {
-  const match = String(text ?? "").match(/#LPE:(customer_ref|customer_name|model|imei|total)\s*$/);
+  const match = String(text ?? "").match(/#LPE:(identity|customer_ref|customer_name|model|imei|total)\s*$/);
   return match ? (match[1] as EnrollStep) : null;
 }
 
@@ -147,16 +162,26 @@ async function deleteDraft(deps: EnrollDeps, telegramUserId: string): Promise<vo
 
 // ── Écran 1 : démarrage ──────────────────────────────────────────────────────
 
-/** Démarre un nouvel enrôlement : réinitialise le brouillon et demande la référence client. */
+/**
+ * Démarre un nouvel enrôlement : réinitialise le brouillon et demande le QR d'identité de l'appareil.
+ *
+ * Enrôlement « 2 scans » : l'app du téléphone neuf AFFICHE un QR `LOCKPAY-DEVID1|…`. L'opérateur le
+ * scanne (ou colle le texte) → le modèle et l'UUID d'appareil sont pré-remplis, ce qui réduit la saisie
+ * et garantit que le deviceId signé dans les codes de déblocage est bien celui du téléphone. L'opérateur
+ * peut taper « - » pour saisir à la main (ancien flux à 6 étapes).
+ */
 export async function screenEnrollStart(staff: StaffMember, deps: EnrollDeps): Promise<Screen> {
   if (!deps.supabase) return serviceUnavailable(deps);
-  await saveDraft(deps, staff.telegram_user_id, "customer_ref", {});
+  await saveDraft(deps, staff.telegram_user_id, "identity", {});
   return promptScreen(
-    "customer_ref",
+    "identity",
     "➕ <b>Enrôler un appareil à échéancier</b>\n\n" +
-      "Étape 1/6 — <b>Référence client</b>\n" +
-      "Un identifiant interne (numéro de dossier, téléphone, code vendeur…).",
-    "ex. DOSSIER-204 ou 699123456",
+      "Étape 1 — <b>Identité de l'appareil</b>\n" +
+      "Sur le téléphone : ouvrez l'app Lock-Pay → « Identité de l'appareil » et scannez (ou collez) le QR " +
+      "<code>LOCKPAY-DEVID1|…</code> affiché.\n" +
+      "Cela pré-remplit le modèle et l'identifiant.\n\n" +
+      "Pas de QR ? Tapez <b>-</b> pour saisir à la main.",
+    "Collez LOCKPAY-DEVID1|… ou -",
   );
 }
 
@@ -183,6 +208,33 @@ export async function handleEnrollReply(
   const value = String(text ?? "").trim();
 
   switch (step) {
+    case "identity": {
+      // Saisie manuelle demandée → on bascule vers l'ancien flux (modèle tapé à l'étape dédiée).
+      if (SKIP_IDENTITY_TOKENS.has(value.toLowerCase())) {
+        await saveDraft(deps, staff.telegram_user_id, "customer_ref", draft);
+        return promptScreen("customer_ref", REF_PROMPT, "ex. DOSSIER-204 ou 699123456");
+      }
+      const identity = parseDeviceIdentity(value);
+      if (!identity) {
+        return promptScreen(
+          "identity",
+          "❌ QR d'identité non reconnu. Attendu : <code>LOCKPAY-DEVID1|…</code> (5 champs).\n" +
+            "Réessayez, ou tapez <b>-</b> pour saisir à la main.",
+          "Collez LOCKPAY-DEVID1|… ou -",
+        );
+      }
+      // deviceId repris VERBATIM : il est signé dans le HMAC des codes de déblocage (jamais reforgé).
+      draft.device_id = identity.deviceId;
+      draft.model = identity.model;
+      draft.android_release = identity.androidRelease || undefined;
+      draft.app_version = identity.appVersion || undefined;
+      await saveDraft(deps, staff.telegram_user_id, "customer_ref", draft);
+      return promptScreen(
+        "customer_ref",
+        `✅ Appareil reconnu : <b>${deps.escapeHtml(identity.model)}</b>\n\n${REF_PROMPT}`,
+        "ex. DOSSIER-204 ou 699123456",
+      );
+    }
     case "customer_ref": {
       const res = validateName(value);
       if (!res.ok) {
@@ -202,10 +254,20 @@ export async function handleEnrollReply(
         return promptScreen("customer_name", "❌ Nom trop court. Réessayez (Étape 2/6).", "ex. Alain Mballa");
       }
       draft.customer_name = res.value;
+      // Modèle déjà connu via le scan d'identité → on saute l'étape modèle et on passe à l'IMEI.
+      if (draft.model) {
+        await saveDraft(deps, staff.telegram_user_id, "imei", draft);
+        return promptScreen(
+          "imei",
+          "<b>IMEI</b> (14 à 16 chiffres)\n" +
+            "Facultatif : tapez <b>-</b> pour passer cette étape.",
+          "ex. 352099001761481 ou -",
+        );
+      }
       await saveDraft(deps, staff.telegram_user_id, "model", draft);
       return promptScreen(
         "model",
-        "Étape 3/6 — <b>Modèle de l'appareil</b>",
+        "<b>Modèle de l'appareil</b>",
         "ex. Samsung Galaxy A15",
       );
     }
@@ -382,6 +444,10 @@ export async function actionEnrollConfirm(
         imei: draft.imei ?? "",
         total_price_xaf: draft.total_price_xaf,
         installment_count: draft.installment_count,
+        // Enrôlement « 2 scans » : deviceId repris verbatim (absent → l'edge en génère un).
+        device_id: draft.device_id ?? undefined,
+        android_release: draft.android_release ?? undefined,
+        app_version: draft.app_version ?? undefined,
         actor_staff_id: staff.id ?? null, // réf staff ERP, jamais une donnée client
         actor_name: staff.name ?? null,
       }),
@@ -457,6 +523,8 @@ export function mapEnrollError(status: number, errorCode?: string): string {
     case "total_invalid":
     case "installment_count_invalid":
       return "❌ Donnée invalide. Recommencez l'enrôlement.";
+    case "device_id_invalid":
+      return "❌ Identifiant d'appareil invalide. Rescannez le QR d'identité (LOCKPAY-DEVID1).";
     case "unauthorized":
       return "🔒 Service d'enrôlement indisponible (authentification opérateur refusée).";
     case "server_misconfigured":

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: "Rajdhani"; font-weight: 700; src: url("assets/fonts/rajdhani-700.ttf"); }
+      :root { --ground: #000; --ink: #fff; --gold: #ffd700; --card: #111; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--ground); }
+      #grid {
+        position: absolute; inset: 0;
+        background-image:
+          linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px);
+        background-size: 60px 60px;
+      }
+      .title {
+        position: absolute; left: 90px; top: 250px; width: 900px;
+        font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: 104px; line-height: 0.92;
+        letter-spacing: -0.01em; text-transform: uppercase; color: var(--ink);
+      }
+      .card {
+        position: absolute; left: 90px; width: 900px; background: var(--card);
+        border: 1px solid rgba(255,255,255,0.1); border-radius: 18px; padding: 44px;
+        box-shadow: 0 24px 60px rgba(0,0,0,0.5); font-family: "Outfit", sans-serif; color: var(--ink);
+      }
+      .label { font-family: "Outfit", sans-serif; font-size: 32px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255,255,255,0.55); }
+      .row { display: flex; justify-content: space-between; align-items: baseline; font-size: 42px; padding: 18px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+      .row:last-child { border-bottom: 0; }
+      .muted { color: rgba(255,255,255,0.6); }
+      .gold { color: var(--gold); }
+      .btn { margin-top: 32px; border-radius: 14px; padding: 30px; text-align: center; font-size: 44px; font-weight: 600; background: #fff; color: #000; }
+      .finger { position: absolute; width: 80px; height: 80px; border-radius: 50%; background: rgba(255,255,255,0.9); border: 5px solid rgba(0,0,0,0.35); opacity: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="38.3" data-width="1080" data-height="1920">
+      <div id="grid"></div>
+      <div id="s1" data-composition-id="s1" data-composition-src="compositions/s1.html" data-start="0" data-duration="5.8" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920"></div>
+      <div id="s2" data-composition-id="s2" data-composition-src="compositions/s2.html" data-start="5.8" data-duration="7" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920"></div>
+      <div id="s3" data-composition-id="s3" data-composition-src="compositions/s3.html" data-start="12.8" data-duration="7" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920"></div>
+      <div id="s5" data-composition-id="s5" data-composition-src="compositions/s5.html" data-start="19.8" data-duration="8.5" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920"></div>
+      <audio id="vo-s1" class="clip" src="assets/voice/s1.wav" data-start="0.3" data-duration="4.89" data-track-index="2" data-volume="1"></audio>
+      <audio id="vo-s2" class="clip" src="assets/voice/s2.wav" data-start="6.1" data-duration="4.21" data-track-index="2" data-volume="1"></audio>
+      <audio id="vo-s3" class="clip" src="assets/voice/s3.wav" data-start="13.1" data-duration="5.81" data-track-index="2" data-volume="1"></audio>
+      <audio id="vo-s5" class="clip" src="assets/voice/s5.wav" data-start="20.1" data-duration="6.33" data-track-index="2" data-volume="1"></audio>
+      <audio id="vo-s6" class="clip" src="assets/voice/s6.wav" data-start="28.6" data-duration="5.65" data-track-index="2" data-volume="1"></audio>
+      <div id="s6" data-composition-id="s6" data-composition-src="compositions/s6.html" data-start="28.3" data-duration="10" data-track-index="1" data-track-kind="graphics" data-width="1080" data-height="1920"></div>
+    </div>
+    <script>
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

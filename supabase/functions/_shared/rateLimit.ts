@@ -10,7 +10,9 @@ export type AiRateLimitScope =
   | 'check-imei'
   | 'market-price-intel'
   | 'troc-voucher-lookup'
-  | 'troc-photo-upload';
+  | 'troc-photo-upload'
+  | 'staff-enroll-start'
+  | 'staff-enroll-verify';
 
 export interface AiRateLimitPolicy {
   /** Durée d'une fenêtre (ms). */
@@ -31,6 +33,9 @@ const DEFAULT_POLICIES: Record<AiRateLimitScope, AiRateLimitPolicy> = {
   'troc-voucher-lookup': { windowMs: HOUR_MS, maxSession: 30, maxIp: 60 },
   // Une demande de troc = 3 à 4 photos ; marge pour quelques reprises.
   'troc-photo-upload': { windowMs: HOUR_MS, maxSession: 16, maxIp: 40 },
+  // Enrôlement app staff : session = HMAC du téléphone (jamais le numéro en clair).
+  'staff-enroll-start': { windowMs: HOUR_MS, maxSession: 4, maxIp: 12 },
+  'staff-enroll-verify': { windowMs: HOUR_MS, maxSession: 10, maxIp: 30 },
 };
 
 const parsePolicyOverride = (

@@ -29,6 +29,8 @@ import MobileBottomNav from './components/MobileBottomNav';
 import HomePage from './pages/HomePage';
 import ShopPage from './pages/ShopPage';
 import ProductPage from './pages/ProductPage';
+import { isNativeApp } from './services/nativeBridge';
+import { resolveNativeStartPath } from './utils/staffAppOnboarding';
 
 // Pages secondaires : lazy pour alléger le main bundle (voir docs/engineering/PERF_AUDIT_TROC.md).
 const AboutPage = lazy(() => import('./pages/AboutPage'));
@@ -88,6 +90,15 @@ const App: React.FC = () => {
 
   const location = useLocation();
   const navigate = useNavigate();
+
+  // App Android staff : au lancement on atterrit sur l'ERP, pas sur la boutique.
+  // Filet de sécurité de `server.appStartPath` (capacitor.config.ts) ; une seule fois,
+  // pour que « Retour boutique » reste utilisable ensuite.
+  useEffect(() => {
+    const target = resolveNativeStartPath(isNativeApp(), window.location.pathname);
+    if (target) navigate(target, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lancement uniquement
+  }, []);
 
   // Helper to determine if we are on a product detail page (to hide footer/adjust layout)
   const isProductPage = location.pathname.startsWith('/product/');

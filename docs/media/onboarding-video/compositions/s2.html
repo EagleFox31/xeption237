@@ -1,0 +1,49 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #s2-ticket { top: 640px; }
+    #s2-day { top: 1440px; display: flex; justify-content: space-between; align-items: center; padding: 40px 44px; }
+    #s2-day-value { font-size: 64px; font-weight: 700; }
+    #s2-ok { margin-top: 24px; font-size: 38px; text-align: center; }
+    #s2-finger { left: 500px; top: 1035px; }
+  </style>
+  <div id="root" data-composition-id="s2" data-width="1080" data-height="1920">
+    <div id="s2-stage" class="clip" data-start="0" data-duration="7">
+      <h1 id="s2-title" class="title">Chaque vente, tout de suite</h1>
+      <div id="s2-ticket" class="card">
+        <p class="label">Encaissement</p>
+        <div class="row"><span class="muted">Article</span><span>Galaxy A15 128 Go</span></div>
+        <div class="row"><span class="muted">Paiement</span><span>Mobile Money</span></div>
+        <div class="row"><span class="muted">Montant</span><span>185 000 FCFA</span></div>
+        <div id="s2-btn" class="btn">Encaisser</div>
+        <p id="s2-ok" class="muted">Vente enregistrée</p>
+      </div>
+      <div id="s2-day" class="card">
+        <span class="label">Encaissé aujourd’hui</span>
+        <span id="s2-day-value" class="gold">412 000</span>
+      </div>
+      <div id="s2-finger" class="finger"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const fmt = (n) => (Math.round(n / 1000) * 1000).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+      const day = { v: 412000 };
+      const out = document.querySelector("#s2-day-value");
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s2-title", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 0.2);
+      tl.fromTo("#s2-ticket", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 0.6);
+      tl.fromTo("#s2-day", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power2.out" }, 1.0);
+      tl.fromTo("#s2-ok", { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
+      tl.fromTo("#s2-finger", { opacity: 0, x: 120, y: 160 }, { opacity: 1, x: 0, y: 0, duration: 0.8, ease: "power2.inOut" }, 2.2);
+      tl.to("#s2-finger", { scale: 0.8, duration: 0.12, yoyo: true, repeat: 1, ease: "power2.inOut" }, 3.0);
+      tl.to("#s2-btn", { backgroundColor: "#f5c400", scale: 0.97, duration: 0.12, yoyo: true, repeat: 1 }, 3.0);
+      tl.to("#s2-finger", { opacity: 0, duration: 0.3 }, 3.5);
+      tl.to("#s2-ok", { opacity: 1, duration: 0.4, ease: "power2.out" }, 3.3);
+      tl.to(day, { v: 597000, duration: 1.0, ease: "power2.out", onUpdate: () => { out.textContent = fmt(day.v); } }, 3.6);
+      tl.to("#s2-day", { scale: 1.04, duration: 0.2, yoyo: true, repeat: 1, ease: "power2.inOut" }, 4.6);
+      tl.fromTo("#s2-stage", { opacity: 1 }, { opacity: 0, duration: 0.35, ease: "power2.in" }, 6.6);
+      window.__timelines["s2"] = tl;
+    })();
+  </script>
+</template>

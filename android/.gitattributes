@@ -1,0 +1,4 @@
+# gradlew doit garder des fins de ligne LF pour rester exécutable sous Linux/macOS (CI).
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary

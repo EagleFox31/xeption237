@@ -966,3 +966,44 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
 - **Résolution** : Worker avec fichiers statiques (`wrangler.jsonc`, `cloudflare/worker.js`) : fichiers servis d'abord, code exécuté seulement sans fichier. Parité testée (`tests/cloudflare-miniapp-proxy.test.ts`).
 - **Prévention** : `docs/engineering/HEBERGEMENT.md` documente la parité Vercel/Cloudflare ; tout portage d'hébergement se teste en local (`wrangler dev`) sur `/`, une page pré-rendue, un asset, un asset absent et une route SPA avant déploiement.
 - **Leçon** : l'ordre de précédence règles/fichiers diffère d'un hébergeur à l'autre ; le vérifier dans la doc et en local, jamais par analogie.
+
+## 2026-11-25 — Worktree : 25 tests en échec à tort (config Vitest gitignorée)
+
+- **Symptôme** : `npx vitest run` dans un worktree neuf → 7 fichiers / 25 tests en échec, `ReferenceError: document is not defined`.
+- **Cause racine** : `vitest.config.ts` (environnement `jsdom`, `setupFiles`) et `tests/setup.ts` sont gitignorés ; un worktree ne les a pas, Vitest tourne alors en environnement `node`.
+- **Classification** : near miss — on aurait pu conclure à une régression ou, pire, ignorer de vrais échecs comme « déjà là ».
+- **Résolution** : copie des deux fichiers depuis le checkout principal → 86 fichiers / 985 tests verts.
+- **Prévention** : dans un worktree, vérifier la présence de `vitest.config.ts` et `tests/setup.ts` avant de lire un résultat de tests. Correctif durable proposé : versionner `vitest.config.ts` (il ne contient aucun secret).
+- **Leçon** : un fichier de config nécessaire aux tests ne doit pas être gitignoré ; un échec massif et homogène (même erreur d'environnement) pointe vers la config, pas vers le code.
+
+## 2026-11-25 — Modale d'accueil de l'app staff : même piège de contexte d'empilement
+
+- **Symptôme** : (évité) la modale d'accueil `fixed inset-0 z-[70]`, montée dans `<main>`, aurait été masquée par la barre du bas mobile.
+- **Cause racine** : même que l'entrée « Modale commande » ci-dessus.
+- **Résolution** : `createPortal(…, document.body)` dans `StaffAppWelcome.tsx`, appliqué grâce à la lecture du journal avant livraison.
+- **Prévention** : la règle « toute surcouche plein écran de l'ERP passe par un portail » reste à imposer par un composant de modale partagé.
+
+## 2026-11-25 — APK Android : JRE pris pour un JDK
+
+- **Symptôme** : `assembleDebug` échoue : `Toolchain installation '…\Eclipse Adoptium\jre-21…' does not provide the required capabilities: [JAVA_COMPILER]`. Avant cela, `gradlew.bat` lancé par `npm run` n'était pas trouvé (cmd ne cherche pas dans le dossier courant).
+- **Cause racine** : `java -version` répondait 21, ce qui a été lu comme « Java 21 présent » ; c'était un JRE, sans `javac`. Pour le wrapper : chemin relatif dépendant du shell.
+- **Classification** : prérequis d'environnement vérifié de façon insuffisante.
+- **Résolution** : wrapper lancé par `scripts/android-gradle.mjs` (chemin absolu, `gradlew`/`gradlew.bat` selon l'OS) ; JDK 21 à installer (accord requis).
+- **Prévention** : avant un build Android, vérifier `javac -version` (pas `java -version`) et la présence de `platforms;android-36` / `build-tools` ; ces prérequis sont listés dans `docs/engineering/APP_ANDROID_STAFF.md`.
+
+## 2026-11-25 — APK Android : build-tools 35 exigé, puis AAR des plugins bloqué par le réseau
+
+- **Symptôme** : 1er build (31 min) → `Failed to install the following SDK components: build-tools;35.0.0` (`Error on ZipFile unknown archive`). 2e build (76 min) → l'APK est produit, puis `:capacitor-android:extractDebugAnnotations` échoue sur le téléchargement de `intellij-core-31.13.0.jar`.
+- **Cause racine** : AGP 8.13 vise par défaut build-tools 35.0.0 alors que seule la 36.0.0 était installée ; il tente de la télécharger (connexion lente → archive corrompue). Ensuite, `assembleDebug` à la racine construit aussi l'AAR de chaque plugin, avec des dépendances de lint inutiles pour un APK.
+- **Classification** : configuration de build implicite + tâche Gradle trop large.
+- **Résolution** : `buildToolsVersion = '36.0.0'` dans `android/variables.gradle`, appliqué à tous les modules Android depuis `android/build.gradle` ; tâche par défaut `:app:assembleDebug` dans `scripts/android-gradle.mjs` et `npm run android:apk`.
+- **Prévention** : la version de build-tools est déclarée, pas déduite ; le script ne construit que l'APK. Après `npx cap sync`, vérifier que `android/build.gradle` garde le bloc `subprojects`.
+- **Leçon** : sur une connexion lente, viser la tâche la plus étroite (`:module:tâche`) et épingler toute version d'outil qu'un plugin pourrait vouloir télécharger.
+
+## 2026-11-28 — Edge Function OTP : `crypto.getRandomValues` refusé par `deno check`
+
+- **Symptôme** : `deno check` → TS2740/TS2345 sur `crypto.getRandomValues(buffer)` avec un `Uint32Array` passé via un type générique injecté.
+- **Cause racine** : les types `lib.dom` de Deno 2 paramètrent `Uint32Array<ArrayBufferLike>` ; une signature injectée `(buf: Uint32Array) => Uint32Array` ne s'aligne pas.
+- **Classification** : typage d'une dépendance injectée trop proche de l'API native.
+- **Résolution** : injecter une source `() => number` (un entier 32 bits) au lieu d'un remplisseur de buffer ; tests mis à jour.
+- **Prévention** : `deno check` sur chaque nouvelle fonction avant livraison ; injecter des fonctions à types primitifs plutôt que des signatures d'API Web.

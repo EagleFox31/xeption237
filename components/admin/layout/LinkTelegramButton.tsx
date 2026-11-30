@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { Send } from 'lucide-react';
 import { adminUi } from '../shared/adminUi';
-import { TELEGRAM_MINIAPP_LINK } from '../../../constants/telegram';
-import { createTelegramLinkCode } from '../../../services/telegramLinkService';
-import { buildTelegramLinkUrl } from '../../../utils/telegramLink';
+import { createTelegramBotLinkUrl } from '../../../services/telegramLinkService';
+import { isNativeApp, openExternalUrl } from '../../../services/nativeBridge';
 import { notifyError, notifyInfo } from '../../../utils/notify';
 
 type LinkTelegramButtonProps = {
@@ -18,14 +17,25 @@ const LinkTelegramButton: React.FC<LinkTelegramButtonProps> = ({ variant = 'side
   const [isLoading, setIsLoading] = useState(false);
 
   const handleClick = async () => {
+    if (isNativeApp()) {
+      // App Android : pas d'onglet, l'URL part vers Telegram par un Intent.
+      setIsLoading(true);
+      try {
+        await openExternalUrl(await createTelegramBotLinkUrl());
+        notifyInfo('Telegram ouvert', 'Le lien est valable 10 minutes, une seule fois.');
+      } catch (error: unknown) {
+        notifyError(error instanceof Error ? error.message : 'Association Telegram impossible.');
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
     // Fenêtre ouverte dans le geste utilisateur : un window.open après l'appel réseau
     // serait bloqué comme popup (Safari iOS notamment).
     const tab = window.open('', '_blank');
     setIsLoading(true);
     try {
-      const { code } = await createTelegramLinkCode();
-      const url = buildTelegramLinkUrl(TELEGRAM_MINIAPP_LINK, code);
-      if (!url) throw new Error('Lien de la Mini App Telegram mal configuré.');
+      const url = await createTelegramBotLinkUrl();
       if (tab) tab.location.href = url;
       else window.location.href = url;
       notifyInfo('Telegram ouvert', 'Le lien est valable 10 minutes, une seule fois.');

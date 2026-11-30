@@ -72,6 +72,7 @@ import { useCategoriesManager } from '../../hooks/admin/useCategoriesManager';
 import { useBrandsManager } from '../../hooks/admin/useBrandsManager'; 
 import { useTrocManager } from '../../hooks/admin/useTrocManager';
 import { useCurrentStaffSession } from '../../hooks/admin/useCurrentStaffSession';
+import StaffAppOnboarding from './staffApp/StaffAppOnboarding';
 import { useMySales } from '../../hooks/admin/useMySales';
 import { useSalesTargets } from '../../hooks/admin/useSalesTargets';
 import { useStockOperations } from '../../hooks/admin/useStockOperations';
@@ -484,6 +485,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ products, onUpdateProducts }) =
             </div>
 
             <div className={adminUi.content}>
+            <StaffAppOnboarding staffId={currentStaffSession.staff?.id} displayName={currentStaffSession.displayName} />
             {showTabChrome && activeMenuItem && (
               <AdminPageHeader
                 key={activeTab}

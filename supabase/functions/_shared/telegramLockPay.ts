@@ -150,13 +150,16 @@ export async function screenLockPayDevices(
 
   if (error) return serviceUnavailable(homeRow);
 
+  // Enrôler un nouvel appareil à échéancier (crée device + QR de provisioning via l'edge enroll_device).
+  const enrollRow: InlineButton[] = [{ text: "➕ Enrôler un appareil", callback_data: "nav:lp_enroll" }];
+
   const rows = (data ?? []) as LockPayDeviceRow[];
   if (rows.length === 0) {
     return {
       text:
         "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
         "<i>Aucun appareil actif à débloquer pour le moment.</i>",
-      reply_markup: { inline_keyboard: [homeRow] },
+      reply_markup: { inline_keyboard: [enrollRow, homeRow] },
     };
   }
 
@@ -177,7 +180,7 @@ export async function screenLockPayDevices(
       "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
       "Choisissez l'appareil à débloquer après paiement :\n\n" +
       lines.join("\n"),
-    reply_markup: { inline_keyboard: [...buttons, homeRow] },
+    reply_markup: { inline_keyboard: [enrollRow, ...buttons, homeRow] },
   };
 }
 

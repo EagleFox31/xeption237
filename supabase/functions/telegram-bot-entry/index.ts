@@ -95,6 +95,15 @@ import {
   actionLockPayMarkPaid as actionLockPayMarkPaidExt,
   type LockPayDeps
 } from "../_shared/telegramLockPay.ts";
+import {
+  screenEnrollStart as screenEnrollStartExt,
+  handleEnrollReply as handleEnrollReplyExt,
+  screenEnrollConfirm as screenEnrollConfirmExt,
+  actionEnrollConfirm as actionEnrollConfirmExt,
+  parseLpeTag,
+  type EnrollDeps,
+  type EnrollStep
+} from "../_shared/telegramLockPayEnroll.ts";
 import { handleDigestAckCallback } from "../_shared/telegramDigestAck.ts";
 import { handleOrderActionCallback, type OrderRpcAction } from "../_shared/telegramOrderActions.ts";
 
@@ -191,6 +200,25 @@ async function telegram(method: string, body?: Obj): Promise<Obj> {
   const result = (await res.json()) as Obj;
   if (!res.ok || result.ok !== true) throw new Error("Telegram operation failed: " + method);
   return result;
+}
+
+/**
+ * Envoie une image (upload multipart) — `telegram()` ne poste que du JSON. Utilisé pour le QR de
+ * provisioning Lock-Pay (Option A). La légende est du texte neutre : jamais le payload ni le secret.
+ */
+async function sendPhoto(chatId: number | string, bytes: Uint8Array, caption: string): Promise<void> {
+  if (!token) throw new Error("Missing Telegram token");
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("caption", caption);
+  form.append("photo", new Blob([bytes as BlobPart], { type: "image/png" }), "provisioning.png");
+  const res = await fetch("https://api.telegram.org/bot" + token + "/sendPhoto", {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(15000)
+  });
+  const result = (await res.json()) as Obj;
+  if (!res.ok || result.ok !== true) throw new Error("Telegram operation failed: sendPhoto");
 }
 
 function db() {
@@ -3143,6 +3171,27 @@ const screenLockPayMarkPaidConfirm = (staff: StaffMember, installmentId: string)
 const actionLockPayMarkPaid = (staff: StaffMember, installmentId: string) =>
   actionLockPayMarkPaidExt(staff, installmentId, lockPayDeps());
 
+// Enrôlement guidé (Option A : QR affiché in-chat). L'Edge Function enroll_device détient la clé AES
+// et génère/chiffre le device_secret ; le bot ne fait que piloter la saisie et poster le QR.
+function enrollDeps(): EnrollDeps {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  return {
+    supabase: db(),
+    functionsBaseUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : "",
+    operatorSecret: Deno.env.get("LOCK_PAY_OPERATOR_SECRET") ?? "",
+    homeRow,
+    cbFits,
+    escapeHtml
+  };
+}
+
+const screenEnrollStart = (staff: StaffMember) => screenEnrollStartExt(staff, enrollDeps());
+const handleEnrollReply = (staff: StaffMember, step: EnrollStep, text: string) =>
+  handleEnrollReplyExt(staff, step, text, enrollDeps());
+const screenEnrollConfirm = (staff: StaffMember, countRaw: string) =>
+  screenEnrollConfirmExt(staff, countRaw, enrollDeps());
+const actionEnrollConfirm = (staff: StaffMember) => actionEnrollConfirmExt(staff, enrollDeps());
+
 async function handleCashReportReply(staff: StaffMember, tag: CrTag, text: string): Promise<Screen> {
   const supabase = db();
   if (!supabase) return { text: "Service indisponible.", reply_markup: { inline_keyboard: [homeRow] } };
@@ -3787,6 +3836,42 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
   } else if (action === "lp_payc") {
     // Exécution de l'encaissement + recalcul du statut appareil, tracé.
     screen = staff.rank >= RANK_DIRECTION ? await actionLockPayMarkPaid(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lp_enroll") {
+    // Démarre l'enrôlement : prompt force_reply envoyé en NOUVEAU message (editMessageText ne porte
+    // pas ForceReply) — on ne passe donc pas par renderScreen.
+    if (staff.rank >= RANK_DIRECTION) {
+      const s = await screenEnrollStart(staff);
+      await telegram("sendMessage", { chat_id: chatId, text: s.text, parse_mode: "HTML", reply_markup: s.reply_markup });
+      return;
+    }
+    screen = deniedScreen();
+  } else if (action === "lpe_n") {
+    // Choix du nombre de tranches → écran de confirmation (boutons inline, edit possible).
+    screen = staff.rank >= RANK_DIRECTION ? await screenEnrollConfirm(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lpe_go") {
+    // Confirmation finale : crée l'appareil (edge) puis poste le QR (Option A), avant le récap.
+    if (staff.rank < RANK_DIRECTION) {
+      screen = deniedScreen();
+    } else {
+      const result = await actionEnrollConfirm(staff);
+      let photoOk = true;
+      if (result.photo) {
+        try {
+          await sendPhoto(chatId, result.photo.bytes, result.photo.caption);
+        } catch (e) {
+          photoOk = false;
+          console.error("[lock_pay] sendPhoto failed", (e as Error)?.message);
+        }
+      }
+      screen = photoOk
+        ? result.screen
+        : {
+            text:
+              "⚠️ Appareil enrôlé, mais l'envoi du QR a échoué. Re-provisionnez via le script technique " +
+              "(provision-lock-pay-device).",
+            reply_markup: { inline_keyboard: [[{ text: "🔒 Lock-Pay", callback_data: "nav:lockpay" }], homeRow] }
+          };
+    }
   } else {
     screen = await screenMain(staff);
   }
@@ -4011,6 +4096,24 @@ async function handleMessage(message: Obj, chatId: number | string): Promise<voi
       return;
     }
     await renderScreen(chatId, undefined, await handleDirectionPriceReply(staff, pubPriceProductId, rawText));
+    return;
+  }
+
+  // Reply to a Lock-Pay enrollment prompt (#LPE:<step>). Direction-only (re-checked here).
+  const lpeStep = (reply?.from as Obj | undefined)?.is_bot === true
+    ? parseLpeTag(String(reply?.text ?? ""))
+    : null;
+  if (lpeStep) {
+    const staff = await getStaff(fromId);
+    if (!staff) {
+      await telegram("sendMessage", { chat_id: chatId, text: linkHint, reply_markup: shareKeyboard });
+      return;
+    }
+    if (staff.rank < RANK_DIRECTION) {
+      await renderScreen(chatId, undefined, deniedScreen());
+      return;
+    }
+    await renderScreen(chatId, undefined, await handleEnrollReply(staff, lpeStep, rawText));
     return;
   }
 

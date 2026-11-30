@@ -201,3 +201,9 @@
 - **Hors commit, volontairement** : `android/*.gradle` (fins de ligne), `public/sitemap.xml`, `qr-app-staff.png`.
 - **Push et PR en attente** : GitHub est suspendu. Branche `feat/staff-app-enrollment`.
 - **Reste** : traduire les autres écrans de l'app (base réutilisable prête : ajouter des clés dans `staffMessages.ts`), l'entrée « Revoir la vidéo » et l'astuce du bilan du soir.
+
+## 2026-11-30 13:18 — branche poussée (GitHub rétabli)
+
+- `feat/staff-app-enrollment` est poussée sur origin (13 commits d'avance sur main, upstream configuré).
+- **PR pas encore ouverte** : `gh` répond « Bad credentials ». Il faut que l'utilisateur lance `gh auth login` dans son terminal, puis il faudra ouvrir la PR vers main (base : la branche par défaut), avec la section « RAIDER review ».
+- Toujours hors commit, volontairement : `android/*.gradle`, `public/sitemap.xml`, `qr-app-staff.png`.

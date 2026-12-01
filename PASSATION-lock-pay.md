@@ -618,3 +618,23 @@ L'entrée 18:26 ci-dessus est **caduque**. ged237 était un mauvais choix (corri
   non bloquant, action compte Supabase, pas de code.
 - **Hors backend (produit)** : APK release signé à substituer au debug (même URL) ; E2E réel ; Tranche 3 rachat boutique.
 - **Git** : branche `claude/lock-pay-backend-01b66c` poussée, arbre propre.
+
+## 2026-12-01 19:40 — Test enrôlement : réponse Android + 3 écarts bloquants
+
+Réponse de la session lock-pay-android (branche `feat/device-ui-immersive`, HEAD `de335ee`) :
+1. **Le flux « appairage-push » (1 scan) N'EXISTE PAS côté app.** grep repo-wide `PAIR1`/`lockpay_announce`/
+   `provision_status` = 0. Aucune activity « Appairer avec le vendeur », aucun polling. L'app ne gère QUE
+   l'enrôlement **PROV1 à 2 scans** : (a) le téléphone affiche son QR d'identité `LOCKPAY-DEVID1`, scanné
+   par le vendeur ; (b) le téléphone scanne/colle le payload `LOCKPAY-PROV1|…`. → **le test se fait en 2 scans**,
+   pas 1. Le backend/bot a bien la branche push (announce + provision_status + PAIR1) mais l'app ne la consomme pas.
+2. **Toujours DEBUG.** Config release présente dans `build.gradle` mais inactive sans keystore (absent, gitignore).
+   Aucune release signée produite. Artefact = `lockpay-debug.apk` (signé clé debug Android).
+3. ⚠️ **L'APK publié à l'URL canonique ne correspond PAS au build Android courant** : 30 513 381 o (publié) vs
+   31 740 955 o (`app-debug.apk` local de335ee) → **builds différents**. On ignore de quel commit l'APK en ligne
+   a été compilé. L'Android peut confirmer le contenu si on lui donne le commit d'origine.
+- **Invariant intact** : rien de tout ça n'affecte le socle hors ligne (code HMAC = source de vérité). Backend prod.
+- **Décision en attente user** : republier à l'URL canonique un APK debug **connu** (fourni par lock-pay-android,
+  commit identifié) pour un test fiable — écriture VPS `/srv/flux-releases/lockpay/` (accord explicite requis) —
+  OU tester avec l'installé en l'état (contenu incertain). Flux cible = 2 scans quoi qu'il arrive tant que l'app
+  n'implémente pas l'appairage-push.
+- **Prochaine étape** : trancher la republication de l'APK ; test enrôlement 2 scans ; (plus tard) release signée + appairage-push app.

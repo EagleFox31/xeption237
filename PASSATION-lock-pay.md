@@ -561,3 +561,38 @@ App Android `com.anjl.lockpay` (pseudo « Lock-Pay Android ») enregistrée dans
 - **CI PR #76** : seul check = **Vercel « Account is blocked »** → blocage au niveau du COMPTE, pas un défaut de code. Non corrigeable par du code, ne pas proposer de débloquer la facturation (règle globale). Les workflows GitHub Actions sont path-scopés et aucun ne matche les fichiers Lock-Pay → aucun job vitest déclenché.
 - **Preuve locale** (substitut CI) : `npx vitest run tests/lock-pay-*.test.ts` → 53/53 OK.
 - **Prochaine étape produit** : héberger l APK signé en https, insérer une release active dans `lock_pay.app_release`, E2E appareil réel.
+
+## 2026-12-01 18:26 — Hébergement APK Lock-Pay sur VPS OVH + Caddy (download_url actif)
+
+APK signé (v2/v3, versionCode 2, versionName 0.1.1, 28 815 002 o, sha256 51edd1b1…81) hébergé sur le VPS OVH.
+
+- **URL publique** : https://ged237.trigenys.com/lockpay/xeption-lock-pay-2.apk (HTTP 200, Content-Type application/vnd.android.package-archive, 28 815 002 o — vérifié en local VPS et depuis l'extérieur).
+- **Pourquoi ged237** : le wildcard `*.trigenys.com` pointe vers 15.197.162.184 (PAS le VPS) ; seuls les sous-domaines à enregistrement A dédié (ex. ged237 → 15.235.90.215) atteignent le VPS. Impossible de créer un nouveau sous-domaine (DNS chez le registrar). ged237 = famille 237/Xeption, déjà servie par le VPS et servant déjà du statique public (/videos/*).
+- **Caddy** : ajout d'un `handle @lockpay` PUBLIC (path /lockpay/*, root /var/www, file_server, Content-Type apk, X-Robots noindex) inséré AVANT la porte cookie `@key` dans /etc/caddy/sites/ged237.caddy. Idempotent (marqueur `# lockpay-apk`, sauvegarde .bak horodatée). `caddy validate` OK puis `systemctl reload caddy`. Fichier servi depuis /var/www/lockpay/ (ubuntu:ubuntu 644).
+- **Base** : ligne `lock_pay.app_release` insérée (version_code 2, download_url ci-dessus, is_active true) via DATABASE_URL + pg (idempotent WHERE NOT EXISTS). Le heartbeat `device_heartbeat` annonce donc désormais la cible v2. Script d'insertion = one-off temp, supprimé (non commité).
+- **Invariant respecté** : la MAJ in-app reste un ACCÉLÉRATEUR ; table vide ou URL injoignable → l'app traite « déjà à jour », le socle hors ligne (code HMAC) reste source de vérité.
+- **Non régressif VPS** : aucun nouveau service (statique Caddy, RAM ~inchangée, 1,6 Go dispo), domaines existants inchangés (handle additif en tête, fallback cookie préservé).
+- **Reste** : E2E sur appareil réel (session produit) ; publier une v3 = déposer xeption-lock-pay-3.apk dans /var/www/lockpay/ + insérer la ligne app_release (is_active true, désactiver v2 si besoin).
+
+## 2026-12-01 18:37 — CORRECTION : app_release branché sur le miroir sync.flux + revert ged237
+
+L'entrée 18:26 ci-dessus est **caduque**. ged237 était un mauvais choix (corrigé par le user : « j'ai sync.flux »).
+
+- **URL canonique** : `lock_pay.app_release` (version_code 2, is_active true) pointe désormais sur
+  `https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk` (HTTP 200, type
+  `application/vnd.android.package-archive`, 30 513 381 o). C'est le miroir de releases flux **existant**
+  (`sync.flux.trigenys.com` → VPS 15.235.90.215, `handle_path /releases/*` → `/srv/flux-releases`,
+  **aucune modif Caddy**), déjà servi au flux QR du bot et câblé en défaut de `LOCK_PAY_APK_URL`
+  (cf. PASSATION.md du projet lock-pay, flux QR validé/clos le 30/11). Une seule source de vérité pour tout
+  le système : le heartbeat annonce la même cible que le QR.
+- **Pourquoi mon erreur ged237** : j'avais vérifié le wildcard (→ 15.197.162.184, pas le VPS) mais **pas**
+  découvert que `sync.flux` possède son propre A record vers le VPS + un miroir APK dédié. Leçon : inventorier
+  les sous-domaines VPS existants (`ls /etc/caddy/sites/` + résoudre chacun) avant d'en bricoler un.
+- **Revert ged237** : `ged237.caddy` restauré depuis son backup pré-modif (`caddy validate` OK,
+  `systemctl reload`), `/var/www/lockpay/` supprimé. Vérifié : `/lockpay/` → 403 (porte cookie d'origine
+  rétablie), `/videos/` → 200 (statique public intact). ged237 = état d'origine, aucune trace Lock-Pay.
+- **Build debug** : réserve connue côté app = remplacer par un APK release signé **à la même URL** pour de
+  vrais clients (un changement de signature casse la MAJ in-app d'un device déjà installé en debug).
+- **Invariant** : MAJ in-app = ACCÉLÉRATEUR ; URL injoignable → « déjà à jour », socle hors ligne (HMAC) = vérité.
+- **Reste** : E2E appareil réel + APK release signé (sessions app/produit). Publier une v(N) = déposer l'APK
+  dans `/srv/flux-releases/lockpay/` (même URL) + MAJ `app_release`.

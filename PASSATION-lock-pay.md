@@ -540,3 +540,17 @@ App Android `com.anjl.lockpay` (pseudo « Lock-Pay Android ») enregistrée dans
 - `notify_device` : `pushToDevice` ne renvoie plus `unconfigured:true` → push réel possible. Repli hors ligne inchangé (code toujours renvoyé dans la réponse HTTP).
 - Les deux artefacts Firebase livrés : `google-services.json` (app `com.anjl.lockpay`, déposé dans les notes partagées + envoyé à la session Android) + secret backend.
 - Reste : Android intègre google-services.json (PR #1), Étape 2 Device Admin, Étape 3 heartbeat/update in-app.
+
+## 2026-12-01 18:07 — Étape 3 : endpoint device_heartbeat (backend)
+
+**Livré (déployé, NON commité — à committer sur accord user, règle 3)** :
+- `supabase/functions/_shared/lockPayHeartbeat.ts` : cœur pur (HEARTBEAT_PREFIX=`LOCKPAY-HB1`, contexte `LOCKPAY-HB1|{deviceId}|{installedVersionCode}|{day}`, signHeartbeat, verifyHeartbeat — fenêtre day ±1, verdicts stale_day/bad_proof). Miroir du mécanisme FCM, zéro nouveau secret.
+- `supabase/functions/device_heartbeat/index.ts` : auth = preuve HMAC du device_secret (AUCUN secret opérateur). 404 device_not_found, 409 device_settled, 401 heartbeat_rejected, 200 {ok,target_version_code,download_url}. Observabilité best-effort (last_heartbeat_at, installed_version_code). DÉPLOYÉ sur tawnusmfyvugqczaydat (--no-verify-jwt --use-api).
+- Migration `supabase/migrations/20261201_002_lock_pay_app_release.sql` : table de config déclarative `lock_pay.app_release` (version_code bigint, download_url text CHECK https, is_active bool, notes, timestamps) + colonnes device last_heartbeat_at/installed_version_code (additif, nullable). RLS ENABLE+FORCE, service_role seul. APPLIQUÉE via npm run db:apply (schema_migrations). Re-introspection OK.
+- `tests/lock-pay-heartbeat.test.ts` (gitignoré → git add -f) : vecteur openssl croisé 7c61871f...6283, round-trip, bad_proof (secret/deviceId/version), stale_day, tolérance ±1. 12/12 OK. Suite lock-pay : 89/89 OK.
+
+**app_release est VIDE** → heartbeat renvoie target null → app « déjà à jour » (no-op inoffensif).
+
+**Contrat Android** laissé dans les notes partagées : contrat-heartbeat-android.md.
+
+**Reste** : (1) héberger l APK signé en https (décision user : VPS OVH + Caddy ?) ; (2) insérer une release active dans app_release ; (3) E2E appareil réel.

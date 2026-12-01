@@ -596,3 +596,25 @@ L'entrée 18:26 ci-dessus est **caduque**. ged237 était un mauvais choix (corri
 - **Invariant** : MAJ in-app = ACCÉLÉRATEUR ; URL injoignable → « déjà à jour », socle hors ligne (HMAC) = vérité.
 - **Reste** : E2E appareil réel + APK release signé (sessions app/produit). Publier une v(N) = déposer l'APK
   dans `/srv/flux-releases/lockpay/` (même URL) + MAJ `app_release`.
+
+## 2026-12-01 18:49 — Branche poussée + diagnostic CI PR #76
+
+- **Poussé** : `claude/lock-pay-backend-01b66c` à jour sur origin (`6e70be8..f89dfee`). Rien de non commité côté code.
+- **CI PR #76** : seul check en échec = **Vercel « Account is blocked »** (blocage compte, pas le code —
+  état connu/accepté, aucune action). GitHub Actions « Project automation » = success. Aucun check requis en échec.
+- **Prochaine étape** : côté app/produit — E2E heartbeat sur appareil réel, puis remplacer le build DEBUG par un
+  APK release signé déposé à la MÊME URL (`https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk`).
+  Tranche 3 Smart Troc (rachat boutique staff) toujours à faire.
+
+## 2026-12-01 19:02 — Backend verrou renforcé : SÉQUENCE COMPLÈTE (vérif durabilité)
+
+- **Séquence 3 étapes bouclée côté backend** : Étape 1 FCM push + auto-unlock (déployé), Étape 2 Device Admin
+  (100 % Android, zéro backend), Étape 3 heartbeat + `app_release` (déployé, URL canonique sync.flux). Aucune
+  tâche de code backend restante sur cette séquence.
+- **Durabilité `lock_pay` vérifiée (lecture seule)** : `pg_roles.authenticator.rolconfig` contient
+  `pgrst.db_schemas=public, graphql_public, lock_pay` → schéma exposé, live et **persisté au niveau du rôle**.
+  `anon`/`authenticated` : aucun `db_schemas` (isolation). Le mirror Dashboard → Settings → API → Exposed schemas
+  reste une ceinture-bretelles **optionnelle** (anti-réécrasement par un futur save manuel des réglages API) ;
+  non bloquant, action compte Supabase, pas de code.
+- **Hors backend (produit)** : APK release signé à substituer au debug (même URL) ; E2E réel ; Tranche 3 rachat boutique.
+- **Git** : branche `claude/lock-pay-backend-01b66c` poussée, arbre propre.

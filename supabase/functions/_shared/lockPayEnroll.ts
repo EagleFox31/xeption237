@@ -20,6 +20,42 @@ export const DEFAULT_CURRENCY = "XAF";
 /** Préfixe du QR d'identité AFFICHÉ par le téléphone neuf (écran « Étape 1 »), sans aucun secret. */
 export const DEVID_PAYLOAD_PREFIX = "LOCKPAY-DEVID1";
 
+/** Préfixe du QR d'appairage AFFICHÉ par le bot (flux push), sans aucun secret : `LOCKPAY-PAIR1|{pairCode}`. */
+export const PAIR_PAYLOAD_PREFIX = "LOCKPAY-PAIR1";
+
+/**
+ * Alphabet du pairCode : [0-9A-Z] privé des caractères ambigus (I, O, 0, 1). Exactement 32 symboles
+ * → 5 bits chacun, et 256 % 32 === 0 donc le tirage par `getRandomValues % 32` est NON biaisé.
+ */
+const PAIR_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+/** Longueur du pairCode : 12 symboles × 5 bits = 60 bits d'entropie (secret court anti-devinette). */
+export const PAIR_CODE_LENGTH = 12;
+
+/**
+ * Génère un pairCode aléatoire cryptographique (12 chars, alphabet non ambigu, ~60 bits).
+ * Pur : s'appuie sur `globalThis.crypto.getRandomValues` (présent en Deno et Node ≥ 18, donc Vitest).
+ * Le code sert de secret d'autorisation de l'endpoint anon `lockpay_announce` (usage unique + TTL).
+ */
+export function generatePairCode(length: number = PAIR_CODE_LENGTH): string {
+  const bytes = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += PAIR_CODE_ALPHABET[bytes[i] % PAIR_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+/** Valide la forme d'un pairCode reçu (longueur + alphabet). Rejette tout le reste (anti-injection). */
+export function isValidPairCode(value: unknown): boolean {
+  const v = String(value ?? "").trim();
+  if (v.length !== PAIR_CODE_LENGTH) return false;
+  for (const ch of v) {
+    if (!PAIR_CODE_ALPHABET.includes(ch)) return false;
+  }
+  return true;
+}
+
 export interface DeviceIdentity {
   /** UUID stable généré et persisté par le téléphone. Devient la clé de l'appareil (device.id). */
   deviceId: string;

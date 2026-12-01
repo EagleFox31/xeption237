@@ -122,6 +122,33 @@ export async function generateUnlockCode(
   return dynamicTruncate(hmac, digits);
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+  return out;
+}
+
+/**
+ * Signature générique d'un message de contexte → HMAC-SHA256 en hex minuscule (64 caractères).
+ *
+ * Réutilise la MÊME primitive HMAC et le MÊME `device_secret` que le code de déblocage, mais SANS
+ * troncature : une preuve d'authentification (ex. enregistrement d'un jeton FCM device→backend)
+ * n'est pas un code à saisir, elle a besoin de toute l'entropie. **Séparation de domaine
+ * obligatoire** : le `context` doit porter un préfixe distinct de `LOCKPAY1|` (préfixe des codes
+ * de déblocage) pour qu'une preuve ne puisse jamais être rejouée comme un code et inversement.
+ * Tourne à l'identique Deno/Android/Node (WebCrypto pur). Ne jamais journaliser la valeur.
+ */
+export async function signContextHex(secret: string, context: string): Promise<string> {
+  if (!secret) throw new Error('secret requis');
+  if (!context) throw new Error('context requis');
+  return bytesToHex(await hmacSha256(secret, context));
+}
+
+/** Comparaison à temps constant de deux chaînes (hex / codes). Exportée pour les vérificateurs. */
+export function timingSafeEqualStrings(a: string, b: string): boolean {
+  return timingSafeEqual((a ?? '').trim(), (b ?? '').trim());
+}
+
 /** Valide un code pour des paramètres connus exacts (sans recherche). */
 export async function validateUnlockCode(
   deviceSecret: string,

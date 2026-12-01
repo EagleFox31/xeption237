@@ -15,14 +15,8 @@
  *   npx supabase functions deploy generate_unlock_code --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .
  */
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import {
-  DEFAULT_ALLOWED_DURATIONS,
-  DEFAULT_CODE_DIGITS,
-  dayIndex,
-  generateUnlockCode,
-  nextCoveredUntilDay,
-} from '../_shared/lockPayCode.ts';
-import { decryptDeviceSecret } from '../_shared/lockPaySecret.ts';
+import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from '../_shared/lockPayCode.ts';
+import { issueUnlockCode } from '../_shared/lockPayIssue.ts';
 
 export {};
 
@@ -43,10 +37,15 @@ const json = (status: number, body: Record<string, unknown>) =>
 
 const ALLOWED_CHANNELS = new Set(['sms', 'whatsapp', 'call', 'voice', 'other']);
 
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
-}
+/** Mappe un échec d'émission vers (status HTTP, code d'erreur) — réponses inchangées. */
+const ISSUE_FAILURE_HTTP: Record<string, number> = {
+  device_not_found: 404,
+  device_settled: 409,
+  device_lookup_failed: 500,
+  last_code_lookup_failed: 500,
+  code_generation_failed: 500,
+  audit_insert_failed: 500,
+};
 
 // @ts-ignore — Deno.serve disponible à l'exécution.
 globalThis.Deno?.serve(async (req: Request) => {
@@ -99,75 +98,23 @@ globalThis.Deno?.serve(async (req: Request) => {
 
   const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
 
-  const { data: device, error: deviceError } = await supabase
-    .schema('lock_pay')
-    .from('device')
-    .select('id, status, device_secret_encrypted')
-    .eq('id', deviceId)
-    .maybeSingle();
+  const result = await issueUnlockCode(supabase, secretKey, {
+    deviceId,
+    durationDays,
+    digits,
+    issuedBy: payload.issued_by ?? null,
+    channel: channel ?? null,
+  });
 
-  if (deviceError) {
-    console.error('generate_unlock_code: device lookup failed', deviceError);
-    return json(500, { error: 'device_lookup_failed' });
+  if (!result.ok) {
+    return json(ISSUE_FAILURE_HTTP[result.reason] ?? 500, { error: result.reason });
   }
-  if (!device) return json(404, { error: 'device_not_found' });
-  if (device.status === 'settled') return json(409, { error: 'device_settled' });
-
-  // Monotonie : couverture strictement > au plus grand covered_until_day déjà émis et > aujourd'hui.
-  const { data: lastCode, error: lastError } = await supabase
-    .schema('lock_pay')
-    .from('unlock_code')
-    .select('covered_until_day')
-    .eq('device_id', deviceId)
-    .order('covered_until_day', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (lastError) {
-    console.error('generate_unlock_code: last code lookup failed', lastError);
-    return json(500, { error: 'last_code_lookup_failed' });
-  }
-
-  const nowDay = dayIndex();
-  const previousCovered = lastCode?.covered_until_day ?? -1;
-  const coveredUntilDay = nextCoveredUntilDay(durationDays, nowDay, previousCovered);
-
-  let code: string;
-  try {
-    const deviceSecret = await decryptDeviceSecret(device.device_secret_encrypted, secretKey);
-    code = await generateUnlockCode(deviceSecret, { deviceId, coveredUntilDay, durationDays }, digits);
-  } catch (e) {
-    // Ne jamais inclure le secret ni le code dans le log d'erreur.
-    console.error('generate_unlock_code: code generation failed', (e as Error)?.message);
-    return json(500, { error: 'code_generation_failed' });
-  }
-
-  const codeSha256 = await sha256Hex(code);
-  const { error: insertError } = await supabase
-    .schema('lock_pay')
-    .from('unlock_code')
-    .insert({
-      device_id: deviceId,
-      covered_until_day: coveredUntilDay,
-      duration_days: durationDays,
-      code_sha256: codeSha256,
-      issued_by: payload.issued_by ?? null,
-      channel: channel ?? null,
-    });
-
-  if (insertError) {
-    console.error('generate_unlock_code: audit insert failed', insertError);
-    return json(500, { error: 'audit_insert_failed' });
-  }
-
-  // covered_until_day → date lisible (fin de couverture, minuit UTC du lendemain de la période).
-  const expiresOn = new Date((coveredUntilDay + 1) * 86_400_000).toISOString().slice(0, 10);
 
   return json(200, {
-    code,
-    duration_days: durationDays,
-    covered_until_day: coveredUntilDay,
-    expires_on: expiresOn,
-    digits,
+    code: result.code,
+    duration_days: result.durationDays,
+    covered_until_day: result.coveredUntilDay,
+    expires_on: result.expiresOn,
+    digits: result.digits,
   });
 });

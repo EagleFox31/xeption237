@@ -155,7 +155,10 @@ export async function screenLockPayDevices(
   if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
 
   // Enrôler un nouvel appareil à échéancier (crée device + QR de provisioning via l'edge enroll_device).
-  const enrollRow: InlineButton[] = [{ text: "➕ Enrôler un appareil", callback_data: "nav:lp_enroll" }];
+  // Appairage (push) : le téléphone scanne UN QR d'appairage puis se provisionne seul → voie recommandée.
+  const enrollPushRow: InlineButton[] = [{ text: "➕ Enrôler (appairage)", callback_data: "nav:lp_enroll_push" }];
+  // 2 scans : voie classique (scan de l'identité du téléphone, puis QR de provisioning affiché à scanner).
+  const enrollRow: InlineButton[] = [{ text: "➕ Enrôler (2 scans)", callback_data: "nav:lp_enroll" }];
   // Poster un QR pour installer l'app cliente sur le téléphone à équiper (QR géré par le routeur).
   const appRow: InlineButton[] = [{ text: "📲 Télécharger l'app Lock-Pay", callback_data: LOCK_PAY_APP_DOWNLOAD_CB }];
 
@@ -165,7 +168,7 @@ export async function screenLockPayDevices(
       text:
         "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
         "<i>Aucun appareil actif à débloquer pour le moment.</i>",
-      reply_markup: { inline_keyboard: [enrollRow, appRow, homeRow] },
+      reply_markup: { inline_keyboard: [enrollPushRow, enrollRow, appRow, homeRow] },
     };
   }
 
@@ -186,7 +189,7 @@ export async function screenLockPayDevices(
       "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
       "Choisissez l'appareil à débloquer après paiement :\n\n" +
       lines.join("\n"),
-    reply_markup: { inline_keyboard: [enrollRow, appRow, ...buttons, homeRow] },
+    reply_markup: { inline_keyboard: [enrollPushRow, enrollRow, appRow, ...buttons, homeRow] },
   };
 }
 

@@ -13,6 +13,9 @@ import {
   validateImei,
   validateModel,
   validateName,
+  PAIR_CODE_LENGTH,
+  generatePairCode,
+  isValidPairCode,
 } from '../supabase/functions/_shared/lockPayEnroll';
 
 // Données fictives — aucun secret réel, aucun appareil réel, aucun IMEI réel.
@@ -240,5 +243,44 @@ describe('parseInstallmentCount', () => {
     for (const bad of [0, 5, 7, 12, 'x', null, undefined]) {
       expect(parseInstallmentCount(bad)).toBeNull();
     }
+  });
+});
+
+describe('generatePairCode / isValidPairCode — flux appairage-push', () => {
+  const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+  it('génère un code de la bonne longueur, dans l\'alphabet non ambigu', () => {
+    for (let i = 0; i < 100; i++) {
+      const code = generatePairCode();
+      expect(code.length).toBe(PAIR_CODE_LENGTH);
+      for (const ch of code) expect(ALPHABET).toContain(ch);
+      // Jamais de caractère ambigu (I, O, 0, 1).
+      expect(/[IO01]/.test(code)).toBe(false);
+    }
+  });
+
+  it('un code généré est toujours accepté par isValidPairCode', () => {
+    for (let i = 0; i < 50; i++) {
+      expect(isValidPairCode(generatePairCode())).toBe(true);
+    }
+  });
+
+  it('rejette longueur, caractères ambigus/hors alphabet, casse basse et non-string', () => {
+    expect(isValidPairCode('23456789ABCD')).toBe(true);
+    expect(isValidPairCode('23456789ABC')).toBe(false); // trop court (11)
+    expect(isValidPairCode('23456789ABCDE')).toBe(false); // trop long (13)
+    expect(isValidPairCode('23456789ABC0')).toBe(false); // 0 ambigu
+    expect(isValidPairCode('23456789ABCI')).toBe(false); // I ambigu
+    expect(isValidPairCode('23456789abcd')).toBe(false); // minuscules
+    expect(isValidPairCode('23456789ABC-')).toBe(false); // symbole
+    expect(isValidPairCode(null)).toBe(false);
+    expect(isValidPairCode(undefined)).toBe(false);
+    expect(isValidPairCode(123456789012)).toBe(false);
+  });
+
+  it('entropie : 1000 tirages sans collision (indicatif)', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 1000; i++) seen.add(generatePairCode());
+    expect(seen.size).toBe(1000);
   });
 });

@@ -97,6 +97,8 @@ import {
 } from "../_shared/telegramLockPay.ts";
 import {
   screenEnrollStart as screenEnrollStartExt,
+  screenEnrollStartPush as screenEnrollStartPushExt,
+  screenEnrollResume as screenEnrollResumeExt,
   handleEnrollReply as handleEnrollReplyExt,
   screenEnrollConfirm as screenEnrollConfirmExt,
   actionEnrollConfirm as actionEnrollConfirmExt,
@@ -3193,6 +3195,8 @@ function enrollDeps(): EnrollDeps {
 }
 
 const screenEnrollStart = (staff: StaffMember) => screenEnrollStartExt(staff, enrollDeps());
+const screenEnrollStartPush = (staff: StaffMember) => screenEnrollStartPushExt(staff, enrollDeps());
+const screenEnrollResume = (staff: StaffMember) => screenEnrollResumeExt(staff, enrollDeps());
 const handleEnrollReply = (staff: StaffMember, step: EnrollStep, text: string) =>
   handleEnrollReplyExt(staff, step, text, enrollDeps());
 const screenEnrollConfirm = (staff: StaffMember, countRaw: string) =>
@@ -3874,6 +3878,30 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
     // pas ForceReply) — on ne passe donc pas par renderScreen.
     if (staff.rank >= RANK_DIRECTION) {
       const s = await screenEnrollStart(staff);
+      await telegram("sendMessage", { chat_id: chatId, text: s.text, parse_mode: "HTML", reply_markup: s.reply_markup });
+      return;
+    }
+    screen = deniedScreen();
+  } else if (action === "lp_enroll_push") {
+    // Démarre l'enrôlement par APPAIRAGE : poste le QR d'appairage (photo), puis l'écran d'attente.
+    if (staff.rank < RANK_DIRECTION) {
+      screen = deniedScreen();
+    } else {
+      const result = await screenEnrollStartPush(staff);
+      if (result.photo) {
+        try {
+          await sendPhoto(chatId, result.photo.bytes, result.photo.caption);
+        } catch (e) {
+          console.error("[lock_pay] pair QR sendPhoto failed", (e as Error)?.message);
+        }
+      }
+      screen = result.screen;
+    }
+  } else if (action === "lpe_begin") {
+    // Reprise après annonce du téléphone (bouton du message `lockpay_announce`) : prompt réf client
+    // en NOUVEAU message (force_reply) → même traitement que lp_enroll.
+    if (staff.rank >= RANK_DIRECTION) {
+      const s = await screenEnrollResume(staff);
       await telegram("sendMessage", { chat_id: chatId, text: s.text, parse_mode: "HTML", reply_markup: s.reply_markup });
       return;
     }

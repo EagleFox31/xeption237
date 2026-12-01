@@ -257,3 +257,149 @@ MÊME URL pour de vrais clients — l'env `LOCK_PAY_APK_URL` permet de basculer 
 - **État** : flux enrôlement 2 scans complet en prod (app + bot + edge). Reste = test bout-en-bout réel téléphone → clic 🔒 Lock-Pay → étape identity → scan QR identité → PROV1 → install (peer lock-pay-android, APK debug c5c49f9/sha 4afc9d01). 
 - **Verrou durabilité connu** : mirror Dashboard Supabase → Settings → API → Exposed schemas (`lock_pay`) toujours à faire (réglage posé via ALTER ROLE authenticator, pourrait être réécrasé par une resync config dashboard).
 - **Follow-ups ouverts** : presets cumulables (boutons digits/durées/devise) du contrat non faits ; migration additive si android_release/app_version requêtables voulus ; 15 suites React en échec de chargement (lucide-react) pré-existantes, hors Lock-Pay.
+
+## 2026-11-30 20:01 — Cadrage pivot enrôlement « appairage-push »
+
+**État** : discussion de conception uniquement, aucun code écrit cette session. Le backend 2 scans
+(DEVID1 affiché par le tel → collé au bot → PROV1 scanné) reste déployé et inchangé.
+
+**Décidé/proposé** : pivot possible scan-et-colle → push par code d'appairage. 3 chantiers détaillés :
+- C1 (backend, cette session) : migration `lock_pay.pairing` (pair_code unique, staff_telegram_id,
+  status pending/announced/consumed/expired, device_id uuid, config jsonb ; RLS service_role only) +
+  edge anon `lockpay_announce` (POST {pairCode,deviceId,model,android,app}, single-use, pas de secret)
+  + `lockpay_provision_status` (lecture one-shot du config après confirm staff).
+- C2 (bot, cette session) : `lockpay_announce` → Telegram sendMessage au staff + seed `enroll_draft`
+  à l'étape customer_ref ; `screenEnrollStart` affiche QR PAIR1 (`LOCKPAY-PAIR1|{pairCode}`), nouvel
+  état `await_announce` ; reste du flux enroll inchangé. deviceId toujours VERBATIM (signé dans HMAC).
+- C3 (Android, session lock-pay-android local_496d7134-265b-4e25-80aa-a43edafda1b7) : onboarding
+  scanne PAIR1 + POST announce + poll provision_status ; garde DEVID1 en fallback offline.
+
+**Verrou** : contrat inter-sessions = format PAIR1 + schéma JSON announce + schéma provision_status
+(à écrire dans le dossier de notes partagé pour la session Android si on pivote).
+
+**Prochaine étape** : décision user keep vs pivot. Si pivot → écrire le CONTRAT push (notes partagées)
+puis démarrer C1+C2 (migration avant code ; prefixe AAAAMMJJ_NNN unique ; db:apply uniquement).
+
+## 2026-11-30 20:20 — Flux appairage-push : bot + edges + tests (non déployé, non commité)
+
+**Décision** : pivot « Pivoter (push) » appliqué. Flux 2 scans conservé en parallèle (menu).
+
+**Implémenté (branche `claude/lock-pay-backend-01b66c`)** :
+- Migration `supabase/migrations/20261130_002_lock_pay_pairing.sql` — table `lock_pay.pairing`
+  (pair_code UNIQUE, status pending/announced/ready/consumed/expired, config, TTL 30 min, RLS FORCE,
+  service_role only). **APPLIQUÉE** via `db:apply` (trackée `schema_migrations`).
+- Edge `lockpay_announce/` (ANON) — PAIR1 scan tel : garde pending→announced, seed `enroll_draft`
+  (step customer_ref) clé = staff telegram id, notif Telegram bouton `nav:lpe_begin`.
+- Edge `lockpay_provision_status/` (ANON) — polling tel : announced→ready(config)→consumed(ack, config null).
+- Bot `telegramLockPayEnroll.ts` : `screenEnrollStartPush` (crée pairing + QR PAIR1), `screenEnrollResume`
+  (après announce → re-prompt customer_ref), écriture config sur pairing dans `actionEnrollConfirm`
+  (guard status='announced', avant le QR → provisioning garanti même si QR échoue).
+- Router `telegram-bot-entry/index.ts` : routes `nav:lp_enroll_push` + `nav:lpe_begin`.
+- Menu `telegramLockPay.ts` : bouton « Enrôler (appairage) » (recommandé) + « Enrôler (2 scans) ».
+- Tests `tests/lock-pay-enroll.test.ts` : pairCode (longueur, alphabet, rejet, 1000 tirages sans collision).
+
+**Preuve** : `npx vitest run tests/lock-pay-enroll.test.ts tests/telegram-lockpay-enroll.test.ts` → **43 passés**.
+
+**NON fait** : edges `lockpay_announce` + `lockpay_provision_status` **non déployées** ; **rien commité**.
+**Prochaine étape** : sur accord user → commit, puis déployer les 2 edges
+(`npx supabase functions deploy <nom> --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`).
+Côté tel (session Android) : scanner PAIR1, POST announce, poller provision_status, ack après provisioning.
+
+## 2026-12-01 08:00 — Aperçu maquettes UI appareil (refonte Apple-like)
+Refonte UI immersive de l'app appareil déjà commitée côté `lock-pay` (repo séparé,
+branche `feat/device-ui-immersive`, commit `a3d0f77`, build `assembleDebug` OK).
+Aucune capture émulateur possible (SDK sans `emulator`/`system-images`, pas d'AVD ni
+de device branché ; Docker exclu : pas de `/dev/kvm` sous Windows). Fourni à la place
+un aperçu HTML/SVG fidèle (loader + 4 écrans : verrouillé, à jour, échéance proche)
+avec vraie palette or-sur-noir et textes exacts de `strings.xml`. 1re version jugée
+trop plate → refaite en premium (icônes trait fin, double-bezel, halos diffus, grain).
+**Rien de nouveau commité/déployé ce tour** (pur aperçu visuel).
+**En attente** : volet bot enrôlement 2 scans (spec `CONTRAT-enrolement-2-scans.md`) et/ou
+install émulateur pour capture réelle — au choix du user.
+
+## 2026-12-01 08:05 — Proposition copy UI appareil (accents + ton)
+Textes de `strings.xml` jugés secs et SANS accents (« verrouille », « a jour ») = cheap
+pour une UI FR. Proposé dans l'aperçu une réécriture plus soignée (accents corrects,
+2e personne, plus rassurante) : ex. « Appareil verrouillé » / « Une échéance de votre
+crédit reste due. Réglez-la pour recevoir votre code. » ; « Vous êtes à jour » ;
+« Échéance à venir » / « Il reste 3 jours avant le blocage. ». NON appliqué à
+`strings.xml` — l'absence d'accents semble volontaire (projet paranoïaque mojibake,
+AGENTS.md règle 6). À valider avec le user avant d'écrire dans strings.xml (vérifier
+rendu UTF-8 propre côté diff, et que le re-accentuage ne casse pas d'encodage).
+
+## 2026-12-01 08:09 — Maquette overlay : champ code en cases segmentées
+- Retour user : le champ de saisie du code ne « se voit pas bien » (lisibilité visuelle, pas confidentialité).
+- Maquette overlay refaite avec un **input segmenté 8 cases** (style OTP iOS) : 1re case active (anneau or + curseur), autres en attente. Aperçu seulement.
+- Vrai champ inchangé : `activity_lock_overlay.xml` → `overlay_code` reste un `EditText` unique `inputType="number"` (chiffres visibles, voulu pour un code à usage unique).
+- À faire si visuel validé : remplacer le `EditText` par un composant de cases segmentées (petit custom view, pas un simple attribut). Non commencé.
+
+## 2026-12-01 08:18 — Overlay device : champ code segmenté + CTA pilule (implémenté, build OK)
+
+Implémenté dans le dépôt **lock-pay** (branche `feat/device-ui-immersive`), pas dans ce worktree backend.
+
+- **`android/.../ui/SegmentedCodeInput.kt`** (nouveau) : champ code en cases segmentées (style OTP). EditText transparent capte la frappe, les cases rendent les chiffres, case courante = anneau or. Nombre de cases = `state.digits` via `setDigits()` (défaut 8, max 12) — pas codé en dur. API : `code()`, `clear()`, `onComplete`, `focusInput()`.
+- **`activity_lock_overlay.xml`** : EditText → `SegmentedCodeInput` ; Button → pilule or (`bg_pill_gold`) avec label + pastille flèche nichée (`bg_arrow_badge` + `ic_arrow_right`, button-in-button) ; bloc montant enveloppé dans carte `overlay_amount_card` (`bg_card`, masquée par défaut).
+- **`LockOverlayActivity.kt`** : lit `SegmentedCodeInput`, `setDigits(state.digits)`, submit casté en `View`, logique de déblocage extraite dans `attemptUnlock()` (réutilisée par le clic ET l'auto-validation `onComplete`). `bindAmount()` affiche la carte.
+- Drawables ajoutés : `bg_code_cell`, `bg_code_cell_active`, `bg_pill_gold`, `bg_arrow_badge`, `ic_arrow_right`, `bg_card`.
+- **Preuve** : `./gradlew :app:assembleDebug` (heap 3g, --max-workers=2) → exit 0, `app-debug.apk` (31 Mo) produit. Démon Gradle arrêté.
+- **Non commité** / non poussé (pas de demande explicite). Reste : capture visuelle sur device/emulateur pour valider le rendu vs maquette.
+
+## 2026-12-01 08:28 — Overlay : commit + déploiement APK sur release-host VPS
+
+- **Commit** (dépôt `EagleFox31/lock-pay`, branche `feat/device-ui-immersive`) : `090ecf9 feat(overlay): champ code segmente + CTA pilule or, bump 0.1.1`. Inclut `versionCode 1→2`, `versionName 0.1.0→0.1.1` (nécessaire pour la MAJ en place côté Android).
+- **Déployé** : `app-debug.apk` (30,5 Mo, 0.1.1) sur le VPS OVH → `/srv/flux-releases/lockpay/lockpay-debug.apk` (+ `.sha256` régénéré), réutilisant le release-host flux (fichiers flux intacts). URL publique `https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk`.
+- **Vérifié** : sha256 identique local = VPS = URL publique → `87ef660c399c44f20adfaad32b1bc8c5e66ab3a3c282ecd750d8ab418dc88f4d`.
+- ⚠️ APK **debug-signé** : met à jour en place un précédent install debug-signé. Un futur passage en release-signé exigera désinstallation/réinstallation (changement de signature).
+- **Réponses aux 2 questions user** :
+  1. Déployer l'APK ne pousse **rien** vers le bot. `appVersion` n'est transmis qu'au **ré-enrôlement** (scan 1, payload `LOCKPAY-DEVID1|{deviceId}|{model}|{androidRelease}|{appVersion}`) — info enregistrée quand l'appareil re-scanne après install, pas de push automatique.
+  2. **Aucun mécanisme de MAJ in-app** n'existe (ni `PackageInstaller`, ni download APK, ni version check). Distribution = manuelle (télécharger depuis l'URL + installer par-dessus). Pour l'avoir : follow-up à construire (`version.json` sur release-host + compare `BuildConfig.VERSION_CODE` + `PackageInstaller` avec `REQUEST_INSTALL_PACKAGES`).
+- **Reste** : validation visuelle sur device ; backend « moitié bot » enrôlement 2 scans (différé) ; éventuelle fonctionnalité MAJ in-app.
+
+## 2026-12-01 08:40 — Recherche : annihiler les frictions + capacités Android sous-exploitées
+
+Recherche web (Android Enterprise, device financing / PayJoy, DevicePolicyManager). Synthèse pour décision — **rien implémenté**.
+
+**Frictions actuelles (phase 0 « soft lock »)** : 1) install APK manuel ; 2) enrôlement 2 scans ; 3) pas de MAJ in-app (re-download manuel) ; 4) bot ne connaît la version qu'au ré-enrôlement (pas de canal push) ; 5) soft lock contournable (désinstallation / safe mode / factory reset) ; 6) unlock = saisie manuelle du code, pas d'unlock auto au paiement.
+
+**Levier central = Device Owner (DPM) via provisioning QR** (tap x6 setup wizard sur device neuf/reset). Transforme soft lock → hard lock : app non désinstallable, `lockNow()`, `hideApplication`, Lock Task/kiosk, survit via `setFactoryResetProtectionPolicy()`. Débloque aussi la MAJ silencieuse via `PackageInstaller` (device owner only, sans Play Store) et le canal **FCM** (lock/unlock/config/version temps réel).
+
+**Correspondance levier → friction tuée** : Device Owner + QR in-shop → tue 1,2,5 ; PackageInstaller silencieux → tue 3 ; FCM push → tue 4 et 6 (unlock auto au paiement confirmé, zéro code à relayer).
+
+**Contraintes / verrous** : Device Owner uniquement à l'initial setup ou après factory reset → provisionner **en boutique avant remise client** (compatible modèle XEPTION qui vend/finance). Flag `testOnly` pour adb (évité par QR in-shop). Signature debug vs release pour self-update. **Legal** : lock de financement = consentement éclairé + chemin de retrait documenté après solde (modèle PayJoy) → ADR requis. Fragmentation OEM (crash PackageInstaller Samsung APK-over-Play). Zero-touch = friction nulle mais exige canal revendeur enregistré (pas applicable tout de suite).
+
+**Prochaine étape** : ADR + plan d'archi migration Device Owner (agent architecte / session dédiée) avant tout code. Ordre pressenti : (a) ADR Device Owner + consentement, (b) POC provisioning QR in-shop + FRP, (c) FCM lock/unlock/version, (d) self-update PackageInstaller, (e) Lock Task kiosk.
+
+## 2026-12-01 08:52 — ADR socle verrou : Device Owner rejeté (session archi)
+
+Session « Lock-Pay : archi Device Owner + ADR » (local_f007b192) rendue. Décision user : pas de Device Owner (trop contraignant). Livré par cette session, **sur son worktree** (branche `feat/device-ui-immersive` / `claude/gracious-shamir-0ee154`, commit 8a865c1, docs only, **non poussé, pas de PR**) :
+- `docs/engineering/ADR-0001-socle-verrou-sans-device-owner.md` : tranche « DO rejeté », cible = soft lock renforcé.
+- Plan séquencé : FCM (auto-unlock au paiement = meilleur ROI) → Device Admin (désinstallation en 2 temps) → update in-app (installeur système, 1 tap). Pertes assumées : pas de résistance factory reset, pas de self-update silencieux, pas de kiosk.
+
+⚠️ Cette branche n'est PAS dans ce checkout (worktree séparé). Prochaine étape = implémenter la tranche FCM (après relecture de l'ADR par le user). Rien codé côté implémentation.
+
+## 2026-12-01 09:36 — Tranche FCM (Étape 1) : push temps réel + auto-unlock au paiement
+
+Implémenté (décision user « Oui, la tranche FCM » ; archi ADR-0001 soft lock renforcé). Le code hors ligne HMAC reste la **source de vérité** ; FCM = accélérateur, **jamais** dépendance dure (repli hors ligne garanti, zéro régression).
+
+**Migrations** (appliquées via `db:apply`, vérifiées en prod) :
+- `20261130_002_lock_pay_pairing.sql`
+- `20261201_001_lock_pay_fcm.sql` : colonnes `device.fcm_token`, `fcm_token_updated_at`, `last_push_ack_at` (nullable) + index partiel `device_fcm_token_idx`. Additive/idempotente.
+
+**Modules partagés** (`supabase/functions/_shared/`, purs WebCrypto, testés) :
+- `lockPayFcm.ts` : builders data-message (`buildUnlock/Lock/Config/PingVersion`), `parseDeviceAction` (miroir du mapping Android), preuve d'enregistrement du jeton (`signFcmRegistration`/`verifyFcmRegistration`, préfixe dédié `LOCKPAY-FCMREG1|`, fenêtre ±1 j anti-rejeu).
+- `lockPayFcmTransport.ts` : OAuth service-account (JWT RS256) + envoi FCM HTTP v1 data-only (`android.priority:high`, pas de clé `notification`). `fetch` injectable pour les tests.
+- `lockPayIssue.ts` : source **unique** « émettre un code » (DRY) — `generate_unlock_code` ET `notify_device` l'appellent.
+
+**Edge functions** :
+- `register_device_token/` (device→backend) : enregistre le jeton FCM, auth = preuve HMAC du `device_secret` (pas de secret opérateur, 1er appel du cycle). **Non déployée.**
+- `notify_device/` (opérateur) : push `unlock`/`lock`/`config`/`ping-version`. Pour `unlock`, le code est **toujours** renvoyé même si le push échoue (repli). Auth = `x-lock-pay-secret`. **Non déployée.**
+- `generate_unlock_code/` : refactorée pour déléguer à `issueUnlockCode`. ⚠️ **Prod tourne encore l'ancienne logique inline — à redéployer.**
+
+**Preuve** : `npx vitest run` → 72/72 (dont 19 nouveaux `tests/lock-pay-fcm.test.ts`, `git add -f`). UTF-8 propre (pas de `Ã`/`â€`).
+
+**NON déployé / à faire** :
+1. Déployer `register_device_token`, `notify_device`, redéployer `generate_unlock_code` (flags projet `--no-verify-jwt --use-api`).
+2. **Bloqueur infra (user only)** : créer le projet Firebase + `google-services.json` (repo Android) + secret edge `LOCK_PAY_FCM_SERVICE_ACCOUNT`. Sans ça le push est « unconfigured » (code toujours renvoyé en repli, donc pas bloquant pour l'offline).
+3. **Android (repo `lock-pay`, session séparée)** : `LockPayMessagingService`, enregistrement du jeton, mapping `parseDeviceAction` en Kotlin, overlay auto-unlock.
+
+Rien commité ni poussé (en attente d'accord user).

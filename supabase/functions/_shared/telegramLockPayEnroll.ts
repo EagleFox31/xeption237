@@ -21,7 +21,9 @@ import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from "./lockPayCode.ts
 import type { InlineButton, Screen, StaffMember } from "./telegramCashScreens.ts";
 import { formatXaf, maskImei } from "./telegramLockPay.ts";
 import {
+  generatePairCode,
   INSTALLMENT_COUNT_CHOICES,
+  PAIR_PAYLOAD_PREFIX,
   parseAmountXaf,
   parseDeviceIdentity,
   parseInstallmentCount,
@@ -83,10 +85,19 @@ interface EnrollDraft {
   installment_count?: number;
   /** Enrôlement « 2 scans » : UUID d'identité proposé par le téléphone, repris VERBATIM. */
   device_id?: string;
-  /** Informatif (support/dashboard), issu du QR d'identité. */
+  /** Informatif (support/dashboard), issu du QR d'identité (2 scans) ou de l'annonce (appairage-push). */
   android_release?: string;
   app_version?: string;
+  /**
+   * Flux « appairage-push » : code de la session d'appairage (lock_pay.pairing) qui a pré-rempli ce
+   * brouillon. Présent → au confirm, le provisioning est livré au téléphone via cette session (polling
+   * TLS) en plus du QR affiché. Absent → flux « 2 scans » classique (QR scanné à l'écran).
+   */
+  pair_code?: string;
 }
+
+/** TTL d'une session d'appairage : au-delà, le téléphone doit faire relancer l'appairage par le staff. */
+const PAIRING_TTL_MS = 30 * 60 * 1000;
 
 /** Résultat d'une confirmation : écran de synthèse + (si succès) le QR à poster en photo. */
 export interface EnrollConfirmResult {
@@ -183,6 +194,90 @@ export async function screenEnrollStart(staff: StaffMember, deps: EnrollDeps): P
       "Pas de QR ? Tapez <b>-</b> pour saisir à la main.",
     "Collez LOCKPAY-DEVID1|… ou -",
   );
+}
+
+// ── Flux « appairage-push » : ouverture de session + reprise après annonce ────
+
+/**
+ * Démarre un enrôlement par APPAIRAGE : ouvre une session `lock_pay.pairing` et affiche le QR
+ * `LOCKPAY-PAIR1|{pairCode}`. Le téléphone le scanne pendant son onboarding, s'annonce à l'edge
+ * `lockpay_announce` (qui pré-remplit le brouillon et notifie le staff), puis récupère son provisioning
+ * par polling (`lockpay_provision_status`). Le staff ne saisit QUE le dossier + les échéances ensuite.
+ *
+ * Renvoie {screen, photo} comme la confirmation : le routeur envoie le QR en photo puis le texte.
+ */
+export async function screenEnrollStartPush(
+  staff: StaffMember,
+  deps: EnrollDeps,
+): Promise<EnrollConfirmResult> {
+  if (!deps.supabase) return { screen: serviceUnavailable(deps) };
+
+  // Nouvelle session d'appairage : on repart propre (un éventuel brouillon en cours est abandonné).
+  await deleteDraft(deps, staff.telegram_user_id);
+
+  // pairCode UNIQUE : collision ~nulle (60 bits) mais on réessaie sur unique_violation (23505) par robustesse.
+  let pairCode = "";
+  let inserted = false;
+  for (let attempt = 0; attempt < 3 && !inserted; attempt++) {
+    pairCode = generatePairCode();
+    const { error } = await deps.supabase
+      .schema("lock_pay")
+      .from("pairing")
+      .insert({
+        pair_code: pairCode,
+        staff_telegram_id: staff.telegram_user_id,
+        status: "pending",
+        expires_at: new Date(Date.now() + PAIRING_TTL_MS).toISOString(),
+      });
+    if (!error) {
+      inserted = true;
+      break;
+    }
+    if ((error as { code?: string })?.code !== "23505") {
+      console.error("[lock_pay] pairing insert failed", error.message);
+      return confirmFail("⚠️ Impossible d'ouvrir l'appairage. Réessayez.", deps);
+    }
+  }
+  if (!inserted) return confirmFail("⚠️ Impossible d'ouvrir l'appairage (collision). Réessayez.", deps);
+
+  let bytes: Uint8Array;
+  try {
+    bytes = await qrPngBytes(`${PAIR_PAYLOAD_PREFIX}|${pairCode}`);
+  } catch (error) {
+    console.error("[lock_pay] pair qr generation failed", error);
+    return confirmFail("⚠️ QR d'appairage non généré. Réessayez.", deps);
+  }
+
+  const screen: Screen = {
+    text:
+      "➕ <b>Enrôler un appareil (appairage)</b>\n\n" +
+      "📷 <b>QR d'appairage ci-dessus</b> — sur le téléphone : ouvrez l'app Lock-Pay → « Appairer avec le vendeur » et scannez-le.\n\n" +
+      "Dès que l'appareil s'annonce, vous recevrez un message pour saisir le dossier et les échéances.\n" +
+      "⏱️ Valable 30 minutes.",
+    reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+  };
+  return {
+    screen,
+    photo: { bytes, caption: "📷 QR d'appairage Lock-Pay — à scanner sur l'appareil neuf." },
+  };
+}
+
+/**
+ * Reprise après annonce (bouton « Configurer les échéances » du message envoyé par `lockpay_announce`).
+ * Le brouillon a été pré-rempli (device_id/model + pair_code, étape `customer_ref`) par l'edge ; on
+ * (re)pose simplement l'invite « référence client ». Pas d'appareil en attente → message neutre.
+ */
+export async function screenEnrollResume(staff: StaffMember, deps: EnrollDeps): Promise<Screen> {
+  if (!deps.supabase) return serviceUnavailable(deps);
+  const draft = await loadDraft(deps, staff.telegram_user_id);
+  if (!draft || !draft.device_id) {
+    return {
+      text: "⏳ Aucun appareil en attente d'appairage. Touchez « ➕ Enrôler un appareil ».",
+      reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+    };
+  }
+  const modelLine = draft.model ? `✅ Appareil appairé : <b>${deps.escapeHtml(draft.model)}</b>\n\n` : "";
+  return promptScreen("customer_ref", `${modelLine}${REF_PROMPT}`, "ex. DOSSIER-204 ou 699123456");
 }
 
 // ── Réponses texte (étapes 1→5) ──────────────────────────────────────────────
@@ -474,6 +569,24 @@ export async function actionEnrollConfirm(
     return confirmFail("❌ Réponse inattendue du service d'enrôlement.", deps);
   }
 
+  // Flux « appairage-push » : livrer le provisioning au téléphone via la session d'appairage (polling TLS).
+  // On écrit le payload PROV1 sur la session (status 'ready') AVANT la génération du QR, pour que le
+  // téléphone soit provisionné même si l'image QR échoue. Transition gardée sur status='announced'
+  // (le téléphone s'est bien annoncé) ; best-effort : le QR affiché reste le filet de secours.
+  if (draft.pair_code) {
+    try {
+      const { error: pairErr } = await deps.supabase
+        .schema("lock_pay")
+        .from("pairing")
+        .update({ status: "ready", config: payload, ready_at: new Date().toISOString() })
+        .eq("pair_code", draft.pair_code)
+        .eq("status", "announced");
+      if (pairErr) console.error("[lock_pay] pairing ready update failed", pairErr.message);
+    } catch (error) {
+      console.error("[lock_pay] pairing ready update threw", (error as Error)?.message);
+    }
+  }
+
   // Génère le QR (le payload — donc le secret — vit UNIQUEMENT dans les pixels de l'image).
   let bytes: Uint8Array;
   try {
@@ -491,13 +604,18 @@ export async function actionEnrollConfirm(
   await deleteDraft(deps, staff.telegram_user_id);
 
   const esc = deps.escapeHtml;
+  // Push : le téléphone récupère son provisioning tout seul (polling) ; le QR reste un filet de secours.
+  const provisioningLine = draft.pair_code
+    ? "📲 <b>L'appareil se configure automatiquement</b> (il a récupéré son provisioning). " +
+      "Un QR de secours est affiché ci-dessus si besoin de le scanner manuellement."
+    : "📷 <b>QR de provisioning ci-dessus</b> : faites-le scanner par l'app sur l'appareil. " +
+      "Il ne sera pas réaffiché — relancez un enrôlement si besoin.";
   const screen: Screen = {
     text:
       "✅ <b>Appareil enrôlé</b>\n\n" +
       `📱 <b>${esc(draft.model)}</b> — ${esc(draft.customer_name)}\n` +
       `💰 ${formatXaf(draft.total_price_xaf)} · ${draft.installment_count} tranche(s)\n\n` +
-      "📷 <b>QR de provisioning ci-dessus</b> : faites-le scanner par l'app sur l'appareil. " +
-      "Il ne sera pas réaffiché — relancez un enrôlement si besoin.",
+      provisioningLine,
     reply_markup: {
       inline_keyboard: [[{ text: "➕ Enrôler un autre", callback_data: "nav:lp_enroll" }], [lpBack], deps.homeRow],
     },

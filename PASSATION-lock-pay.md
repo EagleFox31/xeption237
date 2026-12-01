@@ -411,3 +411,132 @@ Commit `6dbea29` sur `claude/lock-pay-backend-01b66c` : toute la tranche FCM
 migrations, 19 tests). Corrige l'entrée 09:36 (« rien commité »).
 **Non poussé, pas de PR** (en attente d'accord user). Déploiement et creds
 Firebase toujours à faire (cf. entrée 09:36).
+
+## 2026-12-01 09:42 — Branche poussée + PR #76
+
+`git push` OK : `claude/lock-pay-backend-01b66c` → origin (commits `6dbea29`
+tranche FCM + `d3072a4` passation). La PR #76 (backend MVP lock-pay, base
+`main`) existait déjà et **inclut désormais** les commits FCM — pas de nouvelle
+PR créée, tout est dans https://github.com/EagleFox31/xeption237/pull/76.
+Récap de la tranche FCM + revue RAIDER postés en commentaire sur la PR.
+CI : check **Vercel** en échec (preview front, sans lien avec le backend
+lock-pay) ; le reste vert. Déploiement edges + creds Firebase toujours à faire
+(cf. entrées 09:36 / 09:42).
+
+## 2026-12-01 09:42 — Edge functions FCM déployées
+
+`register_device_token`, `notify_device` et `generate_unlock_code` déployées
+sur `tawnusmfyvugqczaydat` (flags projet `--no-verify-jwt --use-api`). La prod
+tourne désormais la logique `issueUnlockCode` partagée (fini l'ancien inline).
+Tout le code déployé est dans git (branche poussée, PR #76).
+**Reste** : bloqueur infra Firebase (`LOCK_PAY_FCM_SERVICE_ACCOUNT`, user only)
+— sans ça `notify_device` renvoie le code mais le push est « unconfigured » ;
+Android (repo `lock-pay`). Secrets edge `LOCK_PAY_OPERATOR_SECRET` /
+`LOCK_PAY_SECRET_KEY` supposés déjà posés (sinon `server_misconfigured`).
+
+## 2026-12-01 09:51 — Android relayé (session dédiée)
+
+Étape 1 FCM — portion Android lancée dans la session dédiée `lock-pay-android`
+(repo `EagleFox31/lock-pay`, `C:\Users\lawry\Documents\Projets\lock-pay`). Contrat exact écrit dans
+le dossier de notes partagé (`contrat-fcm-android.md`) + brief envoyé.
+
+À implémenter côté Kotlin (mirror strict du backend) :
+- `signContextHex` = HMAC-SHA256(device_secret, context) hex minuscule complet ; `register_device_token`
+  body `{device_id, fcm_token, day=floor(ms/86_400_000), proof}`, context `LOCKPAY-FCMREG1|...`.
+- `LockPayMessagingService` (onNewToken→enregistrement, onMessageReceived→parseDeviceAction→LockController).
+- `parseDeviceAction` mirror (unlock/lock/config/ping-version) + tests à vecteurs croisés.
+- Overlay / auto-unlock à la réception d'un `unlock`. Offline HMAC = source de vérité, FCM = accélérateur.
+
+Bloqueurs externes (user only) : projet Firebase + `google-services.json` (Android) et secret edge
+`LOCK_PAY_FCM_SERVICE_ACCOUNT` (backend). Sans eux : code offline toujours émis, pas de push live.
+
+## 2026-12-01 10:05 — Android FCM commité + poussé
+
+Session `lock-pay-android` : travail FCM commité et poussé après accord direct du user (elle a
+refusé l'accord relayé par pair — anti-permission-laundering, bon réflexe).
+- SHA `fd2bc6ad27bab08a8f0e094caa7f6ffec58c1acc` sur `feat/device-ui-immersive` (nouvelle branche
+  distante poussée sur `origin`, repo `EagleFox31/lock-pay`).
+- Pas de PR ouverte (non demandé). Création : https://github.com/EagleFox31/lock-pay/pull/new/feat/device-ui-immersive
+- Preuve : core 48 tests / 0 échec, `assembleDebug` EXIT 0, vecteur HMAC croisé openssl validé,
+  commit technique seul + UTF-8 vérifié. Worker header-less confirmé correct (edge `--no-verify-jwt`).
+
+État Étape 1 FCM : backend en prod (PR #76, xeption237) + Android poussé. Verrous user restants :
+projet Firebase + `google-services.json`, secret edge `LOCK_PAY_FCM_SERVICE_ACCOUNT`. Sans eux :
+code offline toujours émis, pas de push live. Prochaine étape optionnelle : ouvrir la PR Android.
+
+## 2026-12-01 10:17 — Étape 1 FCM : PR Android ouverte (parcours bout en bout complet)
+
+- **Android** : PR #1 ouverte (user confirmé en propre dans la session dédiée, zéro mention IA) :
+  https://github.com/EagleFox31/lock-pay/pull/1 — `feat/device-ui-immersive` → `main`, commit `fd2bc6a`.
+  État MERGEABLE/CLEAN, aucun check CI (facturation GitHub bloquée = état connu/accepté).
+  Preuve locale : core 48/0, `assembleDebug` EXIT 0, vecteur HMAC croisé openssl OK.
+- **Backend** : en prod sur `tawnusmfyvugqczaydat`, PR #76 (xeption237).
+- **Étape 1 FCM = code complet des deux côtés.** Reste 2 verrous externes, user only :
+  1. Projet Firebase + `google-services.json` (sans lui l'app ne reçoit pas de push).
+  2. Secret edge `LOCK_PAY_FCM_SERVICE_ACCOUNT` (sans lui `notify_device` renvoie le code mais ne pousse pas).
+  → Le repli offline (code dicté, saisie manuelle) marche sans ces deux verrous : zéro régression.
+- **Prochaine étape** : Étape 2 (Device Admin) puis Étape 3 (update in-app) — non démarrées.
+
+## 2026-12-01 10:22 — Étape 2 (Device Admin) lancée → session Android
+
+- **Périmètre** : 100 % Android, **zéro backend** (plan `plan-verrou-renforce-sequence.md` §Étape 2,
+  repo lock-pay). Device Admin LEGACY (pas Device Owner). Barrière anti-désinstallation désinvolte +
+  `lockNow()` + policies ; retrait de l'admin au solde (`settled`).
+- **Délégué** à la session `lock-pay-android` (local_496d7134…) qui a le contexte et possède la branche
+  `feat/device-ui-immersive`. Brief envoyé (receiver, device_admin.xml, DeviceAdminController idempotent,
+  ConsentActivity, retrait au solde ; preuve = test instrumenté + assembleDebug ; non-régression soft lock).
+- **Backend** : rien à faire pour l'Étape 2. Étape 1 FCM reste en prod (PR #76) + Android PR #1.
+- **Verrous externes Étape 1 toujours ouverts (user)** : google-services.json + `LOCK_PAY_FCM_SERVICE_ACCOUNT`.
+- **Prochaine étape** : attendre la preuve Étape 2 de la session Android ; Étape 3 (update in-app) ensuite.
+
+## 2026-12-01 10:30 — Étape 2 (Device Admin) prouvée, attend accord commit (session Android)
+
+- **Fait** (session `lock-pay-android`, branche `feat/device-ui-immersive`, par-dessus FCM) :
+  Device Admin LEGACY (jamais Device Owner). Preuve : core 52/0 (était 48, +4 : `settle` + 3
+  `DeviceAdminPolicy`), `assembleDebug` EXIT 0, non-régression soft lock + codes offline OK.
+- **Déclencheur solde** = `409 device_settled` existant → **aucun nouveau message FCM, zéro backend**.
+- **Statut** : RIEN n'est commité côté Android — la session attend l'accord du user **en propre dans sa
+  session** (anti-permission-laundering : je ne peux pas relayer cet accord).
+- **Prochaine étape** : accord commit/push/PR dans la session Android ; puis Étape 3 (update in-app).
+- **Verrous Étape 1 toujours ouverts (user)** : google-services.json + `LOCK_PAY_FCM_SERVICE_ACCOUNT`.
+
+## 2026-12-01 15:12 — Création projet Firebase (déblocage verrous Étape 1)
+
+Session backend, en cours avec le user (navigateur Chrome perso, compte « brainstorm »).
+- **But** : créer un projet Firebase dédié **`lock-pay`** pour obtenir les 2 artefacts qui débloquent
+  l'Étape 1 FCM : `google-services.json` (app Android) + un **service account JSON** → secret edge
+  `LOCK_PAY_FCM_SERVICE_ACCOUNT`.
+- **État** : console Firebase ouverte, formulaire « Créer un projet », nom `lock-pay` saisi. **En attente**
+  que le user coche « J'accepte les Conditions d'utilisation de Firebase » (acceptation légale = son geste)
+  avant « Continuer ».
+- **Reste après création** : (1) enregistrer une app Android → télécharger `google-services.json` (→ session
+  Android) ; (2) Paramètres > Comptes de service → générer clé privée JSON → l'installer en secret edge
+  `LOCK_PAY_FCM_SERVICE_ACCOUNT` (jamais commitée, jamais loggée) ; activer Cloud Messaging API si requis.
+- **Rappel archi** : FCM = accélérateur, PAS une dépendance. Sans le secret, `notify_device` renvoie quand
+  même le code (repli hors ligne dicté par l'opérateur). Zéro régression.
+
+## 2026-12-01 15:20 — Projet Firebase `lock-pay` créé
+
+Création terminée (Chrome perso, compte « brainstorm »). Projet ID `lock-pay`, Forfait **Spark** (gratuit),
+Dev Program / Gemini-in-Firebase / Analytics désactivés (confidentialité). Dashboard OK.
+- **Service account** : `firebase-adminsdk-fbsvc@lock-pay.iam.gserviceaccount.com`. Écran
+  Paramètres > Comptes de service ouvert, bouton « Générer une nouvelle clé privée » prêt. **En attente du
+  feu vert user** avant de télécharger (= secret). Après download → secret edge `LOCK_PAY_FCM_SERVICE_ACCOUNT`
+  (`npx supabase secrets set …`), puis suppression de la copie locale ; jamais commité ni loggé.
+- **`google-services.json`** : en attente du package name Android (applicationId) de la session Android
+  (local_496d7134-265b-4e25-80aa-a43edafda1b7) pour enregistrer l'app et le télécharger.
+
+## 2026-12-01 15:22 — google-services.json livré (app Android enregistrée)
+
+App Android `com.anjl.lockpay` (pseudo « Lock-Pay Android ») enregistrée dans Firebase `lock-pay`.
+`google-services.json` téléchargé et déposé dans le dossier de notes partagé
+(`side-session-notes/local_4e5059b1.../google-services.json`) → envoyé à la session Android
+(local_496d7134-...) pour copie dans `app/`. Non secret (s'embarque dans l'APK).
+**Reste** : clé service account → secret edge `LOCK_PAY_FCM_SERVICE_ACCOUNT` (en attente feu vert user).
+
+## 2026-12-01 15:25 — Secret FCM installé, Étape 1 infra terminée
+- Clé privée service account `firebase-adminsdk-fbsvc@lock-pay.iam` générée (OK user « Oui, génère-la »), posée en secret edge `LOCK_PAY_FCM_SERVICE_ACCOUNT` (project-ref tawnusmfyvugqczaydat), copie locale supprimée. Jamais commitée ni loggée.
+- Vérifié présent via `supabase secrets list` (digest affiché, pas la valeur).
+- `notify_device` : `pushToDevice` ne renvoie plus `unconfigured:true` → push réel possible. Repli hors ligne inchangé (code toujours renvoyé dans la réponse HTTP).
+- Les deux artefacts Firebase livrés : `google-services.json` (app `com.anjl.lockpay`, déposé dans les notes partagées + envoyé à la session Android) + secret backend.
+- Reste : Android intègre google-services.json (PR #1), Étape 2 Device Admin, Étape 3 heartbeat/update in-app.

@@ -403,3 +403,11 @@ Implémenté (décision user « Oui, la tranche FCM » ; archi ADR-0001 soft loc
 3. **Android (repo `lock-pay`, session séparée)** : `LockPayMessagingService`, enregistrement du jeton, mapping `parseDeviceAction` en Kotlin, overlay auto-unlock.
 
 Rien commité ni poussé (en attente d'accord user).
+
+## 2026-12-01 09:42 — Tranche FCM commitée
+
+Commit `6dbea29` sur `claude/lock-pay-backend-01b66c` : toute la tranche FCM
+(modules partagés, 2 edge functions, refactor generate_unlock_code, 2
+migrations, 19 tests). Corrige l'entrée 09:36 (« rien commité »).
+**Non poussé, pas de PR** (en attente d'accord user). Déploiement et creds
+Firebase toujours à faire (cf. entrée 09:36).

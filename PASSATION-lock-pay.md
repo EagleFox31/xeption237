@@ -554,3 +554,10 @@ App Android `com.anjl.lockpay` (pseudo « Lock-Pay Android ») enregistrée dans
 **Contrat Android** laissé dans les notes partagées : contrat-heartbeat-android.md.
 
 **Reste** : (1) héberger l APK signé en https (décision user : VPS OVH + Caddy ?) ; (2) insérer une release active dans app_release ; (3) E2E appareil réel.
+
+## 2026-12-01 18:16 — Push branche + état CI PR #76
+
+- Branche `claude/lock-pay-backend-01b66c` poussée : `ec115f9..085ef4a` (481972b feat device_heartbeat/app_release, 085ef4a docs).
+- **CI PR #76** : seul check = **Vercel « Account is blocked »** → blocage au niveau du COMPTE, pas un défaut de code. Non corrigeable par du code, ne pas proposer de débloquer la facturation (règle globale). Les workflows GitHub Actions sont path-scopés et aucun ne matche les fichiers Lock-Pay → aucun job vitest déclenché.
+- **Preuve locale** (substitut CI) : `npx vitest run tests/lock-pay-*.test.ts` → 53/53 OK.
+- **Prochaine étape produit** : héberger l APK signé en https, insérer une release active dans `lock_pay.app_release`, E2E appareil réel.

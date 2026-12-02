@@ -1104,3 +1104,8 @@ Non commité, non poussé.
 - Cause : `sendPhoto` (telegram-bot-entry/index.ts) n'ajoutait pas `parse_mode` au FormData.
 - Fix : `form.append("parse_mode", "HTML")`. Les 3 légendes appelantes sont HTML-safe (buildAppDownloadCaption = URL échappée ; QR appairage/provisioning = texte neutre).
 - Commit 04f323a (non poussé — bundle PUSH toujours en attente OK Anjl post-E2E). Edge `telegram-bot-entry` redéployée (prod).
+
+## 2026-12-02 19:45 — APK obsolète (hors backend)
+- Constat E2E (Anjl) : le QR d'install mène à une APK dont les écrans (« Appairer l'appareil », « Méthode 2 scans ») ne sont PAS les maquettes validées.
+- Cause : l'APK posée sur `https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk` est une vieille build debug. Le bot ne fait que servir cette URL (`lockPayApkUrl()` → env `LOCK_PAY_APK_URL` sinon défaut).
+- Action : rebuild de l'app Android avec maquettes validées + ré-upload à la même URL (session app/frontend), OU poser env `LOCK_PAY_APK_URL` vers la nouvelle URL (pas de redéploiement code requis). Hors scope backend.

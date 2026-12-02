@@ -826,3 +826,13 @@ session parent « xeption rapport ». Dès réception : backend d'abord migratio
 - **Préfixe `_003` confirmé unique** (001 fcm, 002 app_release, 003 enrollment_request).
 - **BLOCAGE** : `npm run db:apply -- supabase/migrations/20261201_003_...sql` refusé par le classifieur auto-mode de la session (action destructive = écriture prod). Aucune méthode de contournement : l'écriture prod exige l'approbation locale de l'utilisateur de cette session.
 - **État** : rien appliqué, rien déployé, rien commité. Code + tests (162/162) figés. Dès approbation → reprendre à `db:apply` puis la suite de l'ordre.
+
+## 2026-12-02 08:04 — Déploiement exécuté (migration + 3 edges + commit poussé)
+
+- **Approbation** : utilisateur a répondu « Oui, applique » → `db:apply` et déploiements autorisés.
+- **Migration `20261201_003`** appliquée en prod via `npm run db:apply` + enregistrée dans `public.schema_migrations`. Vérif directe : `to_regclass` OK, `relrowsecurity`/`relforcerowsecurity` = true, GRANT limités à `postgres`+`service_role`, colonnes/types conformes.
+- **`db:inventory`** propre : 0 table sans RLS, 0 RPC service_role exposée à anon/authenticated. Les 12 RPC `SECURITY DEFINER` et 51 objets hors migrations sont **préexistants** (ma migration n'ajoute qu'une table).
+- **Edges déployés** (`--project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`) : `lockpay_announce`, `lockpay_provision_status`, `telegram-bot-entry`. Tous « Deployed ».
+- **Commit + push** : `fa5219f` sur `claude/lock-pay-backend-01b66c` (10 fichiers, +1223/-8), tests inclus (`git add -f`). Message technique only. Diff UTF-8 propre.
+- **⚠️ BLOCAGE env** : secret `LOCK_PAY_DIRECTION_CHAT_ID` **absent** des secrets Supabase (présents : `LOCK_PAY_FCM_SERVICE_ACCOUNT`, `LOCK_PAY_OPERATOR_SECRET`, `LOCK_PAY_SECRET_KEY`). Non-bloquant pour le déploiement (lu au runtime), mais **l'annonce modèle B ne notifiera pas le chat Direction tant qu'il n'est pas posé**. Valeur (chat ID Telegram Direction) requise côté user/Anjl → `npx supabase secrets set LOCK_PAY_DIRECTION_CHAT_ID=... --project-ref tawnusmfyvugqczaydat`.
+- **Reste** : poser l'env `LOCK_PAY_DIRECTION_CHAT_ID` (en attente de la valeur) ; tranche 3 (rachat boutique staff) non entamée.

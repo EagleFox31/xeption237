@@ -891,7 +891,7 @@ async function screenMain(staff: StaffMember): Promise<Screen> {
             { text: "⚠️ Stocks Faibles", callback_data: "nav:stock_low" },
             { text: "👥 Gestion RH", callback_data: "nav:rh" }
           ],
-          [{ text: "🔒 Lock-Pay (déblocage)", callback_data: "nav:lockpay" }],
+          [{ text: "🔒 Lock-Pay (blocage/déblocage)", callback_data: "nav:lockpay" }],
           [{ text: "📲 Ouvrir Xeption App", web_app: { url: miniApp } }]
         ]
       }

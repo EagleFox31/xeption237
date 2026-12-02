@@ -167,7 +167,7 @@ export async function screenLockPayDevices(
     ? [{ text: "➕ Enrôler (appairage)", callback_data: "nav:lp_enroll_push" }]
     : null;
   // 2 scans : voie classique (scan de l'identité du téléphone, puis QR de provisioning affiché à scanner).
-  const enrollRow: InlineButton[] = [{ text: "➕ Enrôler (2 scans)", callback_data: "nav:lp_enroll" }];
+  const enrollRow: InlineButton[] = [{ text: "➕ Enrôler", callback_data: "nav:lp_enroll" }];
   // Poster un QR pour installer l'app cliente sur le téléphone à équiper (QR géré par le routeur).
   const appRow: InlineButton[] = [{ text: "📲 Télécharger l'app Lock-Pay", callback_data: LOCK_PAY_APP_DOWNLOAD_CB }];
   // Rangées d'enrôlement affichées (appairage optionnel en tête).
@@ -177,7 +177,7 @@ export async function screenLockPayDevices(
   if (rows.length === 0) {
     return {
       text:
-        "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
+        "🔒 <b>Lock-Pay — Blocage/Déblocage</b>\n\n" +
         "<i>Aucun appareil actif à débloquer pour le moment.</i>",
       reply_markup: { inline_keyboard: [...enrollRows, appRow, homeRow] },
     };
@@ -197,7 +197,7 @@ export async function screenLockPayDevices(
 
   return {
     text:
-      "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
+      "🔒 <b>Lock-Pay — Blocage/Déblocage</b>\n\n" +
       "Choisissez l'appareil à débloquer après paiement :\n\n" +
       lines.join("\n"),
     reply_markup: { inline_keyboard: [...enrollRows, appRow, ...buttons, homeRow] },

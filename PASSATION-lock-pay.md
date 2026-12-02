@@ -1036,3 +1036,48 @@ Preuve : `npx vitest run tests/lock-pay-announce-availability.test.ts tests/lock
 
 **PUSH toujours EN HOLD** (OK explicite d'Anjl attendu, relayé par la session parente). Rien poussé.
 Commit local uniquement : `tests/lock-pay-announce-availability.test.ts` + cette entrée PASSATION.
+
+## 2026-12-02 11:30 — E2E modèle B : déclencheur d'annonce fourni à Anjl (via parent)
+- Question Anjl (E2E) : le menu bot n'affiche que « Enrôler (2 scans) » = modèle A ; introuvable « Rattacher ».
+- Clarifié : « ➕ Enrôler » = flux manuel modèle A (2 scans : QR d'identité LOCKPAY-DEVID1 affiché par le tel → staff ; puis QR provisioning PROV1 affiché dans le chat → scanné par le tel). VOULU, pas un bug.
+- Modèle B (1 scan) = autre entrée : l'appareil s'auto-annonce via `lockpay_announce` (sans pairCode) → DM Direction « Rattacher/Ignorer » émis DANS la fonction (pas par trigger SQL) → bouton **Rattacher** = `screenEnrollAttach` (`nav:lpb_attach:<uuid>`).
+- Déclencheur fourni (note partagée lock-pay-trigger-enrolement-modele-B-staging.md) : POST PowerShell sur `lockpay_announce` avec uuid FRAIS + claimSecret 16–512. INSERT SQL seul NE déclenche PAS le DM. Réversible via « Ignorer » (status rejected) ou DELETE ligne de test.
+- État : aucun code modifié. PUSH toujours HELD (attente OK explicite Anjl relayé par parent). PR #76 inchangée.
+
+## 2026-12-02 11:02 — Libellé bouton « Enrôler » + clarification chemin modèle B (E2E Anjl)
+
+- **Libellé** : `_shared/telegramLockPay.ts` ligne ~170, bouton `nav:lp_enroll` renommé
+  `"➕ Enrôler (2 scans)"` → `"➕ Enrôler"`. **Changement de libellé uniquement**, aucune logique touchée.
+  Non commité, **non poussé** (PUSH HELD jusqu'à OK explicite Anjl).
+- **Clarification du câblage (vérifié dans le code)** — 3 entrées distinctes :
+  - `nav:lp_enroll` → `screenEnrollStart` (bouton ENABLED, celui qu'Anjl voit) = voie **2 scans**
+    identité+provisioning : le **TÉLÉPHONE** affiche le QR `LOCKPAY-DEVID1`, le staff le scanne ;
+    plus tard le bot affiche le QR PROV1 provisioning. **N'appelle JAMAIS `lockpay_announce`,
+    n'émet JAMAIS le DM Direction Rattacher/Ignorer.**
+  - `nav:lp_enroll_push` → `screenEnrollStartPush` = appairage (modèle A) : le **BOT** affiche UN QR
+    `LOCKPAY-PAIR1|{pairCode}`, le tél scanne → annonce **AVEC** pairCode → écran « Configurer les
+    échéances » (PAS le DM Rattacher). **Désactivé par défaut** (`LOCK_PAY_ENABLE_PAIR_PUSH≠"1"`).
+  - Modèle B (DM Rattacher/Ignorer) = l'appareil s'auto-annonce **SANS** pairCode → `handleAnnounceModelB`
+    → DM Direction. Déclenché par **l'APP Lock-Pay au 1er lancement** (après installation via le QR
+    « 📲 Télécharger l'app Lock-Pay »), PAS par un bouton « Enrôler » du menu staff.
+- **Conclusion** : renommer le bouton ne le fait pas aboutir au DM Rattacher — c'est une autre voie.
+  Pour l'E2E modèle B d'Anjl, le déclencheur réel (sans POST manuel) = installer l'app sur le tél de
+  test puis la lancer → auto-annonce → DM Direction Rattacher/Ignorer. Le bouton « Enrôler » n'est pas
+  l'entrée du modèle B.
+
+## 2026-12-02 11:08 — 2e retouche de libellé : menu Lock-Pay « blocage/déblocage »
+
+- `telegram-bot-entry/index.ts` ligne ~894 : bouton menu principal
+  `"🔒 Lock-Pay (déblocage)"` → `"🔒 Lock-Pay (blocage/déblocage)"` (la fonction fait les deux).
+- Regroupé avec le retrait de « (2 scans) » (`_shared/telegramLockPay.ts` ~170) dans le même diff.
+  **Wording seulement, aucune logique.** 2 fichiers, 1 ligne chacun, UTF-8 propre. **Non poussé** (PUSH HELD).
+- Titres d'écran « Lock-Pay — Déblocage » (telegramLockPay.ts ~180/200) laissés tels quels (hors scope).
+
+## 2026-12-02 11:08 — Wording « Blocage/Déblocage » sur les titres d'écran Lock-Pay
+
+Retouche libellé seule (pas de logique), à bundler avec la bascule Notify (push TOUJOURS HELD).
+Dans `supabase/functions/_shared/telegramLockPay.ts`, les 2 titres d'écran
+« 🔒 Lock-Pay — Déblocage » → « 🔒 Lock-Pay — Blocage/Déblocage » (branche liste vide ~180 +
+branche liste non vide ~200). Complète les 2 retouches déjà notées (bouton « Enrôler » sans « (2 scans) »
+et menu « Lock-Pay (blocage/déblocage) »). Anjl veut « blocage/déblocage » partout. UTF-8 vérifié (0 mojibake).
+Non commité, non poussé.

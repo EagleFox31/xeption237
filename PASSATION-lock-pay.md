@@ -1008,3 +1008,31 @@ est le code déployé (rien de non-committé côté fonction ; PASSATION non com
 staff rang≥2 → identité bot, 2 boutons, routage callback, dédup ; dispo creds valides ;
 JSON invalide → 400 sans appel provider (contrat côté Notify). 17 tests unitaires dispatch verts
 (payload V1, id SHA-256 par (event,recipient), classify 2xx/429/drop, backoff borné, Retry-After).
+
+## 2026-12-02 10:44 — Test de dispo mocké + déclencheur enrôlement modèle B (staging)
+
+**Test unitaire mocké (contrat de durabilité).** Ajout de `tests/lock-pay-announce-availability.test.ts`
+(3 tests, provider Notify stubbé via `fetchImpl` = `vi.fn()`, faux client Supabase ; AUCUN appel réseau
+réel, aucune clé live). Couvre l'équivalent côté source de « entrée malformée ⇒ aucune émission » :
+(1) 0 destinataire Direction ⇒ zéro appel provider ; (2) provider 400 ⇒ DROP, 1 seul appel (400 ≠ 429,
+pas de retry), outbox marquée `drop` ; (3) URL = `…/v1/dispatch/xeption/telegram` (slash final normalisé)
++ en-tête `x-notify-auth`. Le handler HTTP `lockpay_announce` (parse `req.json()` → `400 invalid_json`
+AVANT tout dispatch) n'est pas importable en Vitest (import valeur `npm:@supabase/supabase-js` + handler
+anonyme `Deno.serve`) → la garantie est vérifiée à la frontière provider, seul endroit où « appel
+provider » a un sens côté source. `tests/` est gitignoré → `git add -f`.
+
+Preuve : `npx vitest run tests/lock-pay-announce-availability.test.ts tests/lock-pay-notify-dispatch.test.ts
+--reporter=dot` → **2 fichiers, 20 tests PASS** (17 existants + 3 nouveaux), ~0,4 s.
+
+**Déclencheur enrôlement modèle B (staging) pour l'E2E device d'Anjl.** Rédigé dans la note partagée
+`side-session-notes/local_4e5059b1-…/lock-pay-trigger-enrolement-modele-B-staging.md`. Points clés :
+- Le DM Direction (Rattacher/Ignorer) est émis DANS la fonction (`announceDirection` → dispatch Notify),
+  **pas** par un trigger SQL. Un simple `INSERT` dans `lock_pay.enrollment_request` NE déclenche PAS le DM.
+- Déclencheur fiable = **POST** `…/functions/v1/lockpay_announce`, corps modèle B (aucun `pairCode`,
+  `deviceId` uuid FRAIS, `claimSecret` 16–512 car.). C'est ce que fait l'app au 1er scan.
+- Vérifié (lecture seule) : `LOCK_PAY_INSTALL_SECRET` **absent** en staging → filtre install-secret
+  inactif, **pas** besoin de l'en-tête `x-lockpay-install-secret`. Flag Notify + base + ingest key présents.
+- Réversible : « Ignorer » → `status='rejected'`, rien provisionné ; sinon `DELETE … WHERE device_id=…`.
+
+**PUSH toujours EN HOLD** (OK explicite d'Anjl attendu, relayé par la session parente). Rien poussé.
+Commit local uniquement : `tests/lock-pay-announce-availability.test.ts` + cette entrée PASSATION.

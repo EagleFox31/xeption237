@@ -836,3 +836,105 @@ session parent « xeption rapport ». Dès réception : backend d'abord migratio
 - **Commit + push** : `fa5219f` sur `claude/lock-pay-backend-01b66c` (10 fichiers, +1223/-8), tests inclus (`git add -f`). Message technique only. Diff UTF-8 propre.
 - **⚠️ BLOCAGE env** : secret `LOCK_PAY_DIRECTION_CHAT_ID` **absent** des secrets Supabase (présents : `LOCK_PAY_FCM_SERVICE_ACCOUNT`, `LOCK_PAY_OPERATOR_SECRET`, `LOCK_PAY_SECRET_KEY`). Non-bloquant pour le déploiement (lu au runtime), mais **l'annonce modèle B ne notifiera pas le chat Direction tant qu'il n'est pas posé**. Valeur (chat ID Telegram Direction) requise côté user/Anjl → `npx supabase secrets set LOCK_PAY_DIRECTION_CHAT_ID=... --project-ref tawnusmfyvugqczaydat`.
 - **Reste** : poser l'env `LOCK_PAY_DIRECTION_CHAT_ID` (en attente de la valeur) ; tranche 3 (rachat boutique staff) non entamée.
+
+## 2026-12-02 09:40 — Recherche chat ID Direction (VPS + code) : introuvable, valeur à fournir
+
+- **Contexte** : résoudre l'env manquant `LOCK_PAY_DIRECTION_CHAT_ID` (cf. entrée 08:04).
+- **VPS (lecture seule)** : 30 conteneurs listés ; grep env `TELEGRAM|CHAT_ID|DIRECTION|LOCK_PAY|NOTIFY` (hors `SECRET|TOKEN|KEY`) + grep fichiers `/home/ubuntu`. Rien d'exploitable : `lss-concierge-1` → `TELEGRAM_CHAT_ID=` (vide) + `OPERATOR_NOTIFY_WHATSAPP=237690777859` ; `trigenys-auth`/`trigenys-sign` → seulement `NOTIFY_*` vers worker Cloudflare. **Aucun chat ID Direction.**
+- **Cause** : le bot xeption tourne sur les **Edge Functions Supabase**, pas sur le VPS → son ciblage Direction n'est pas dans ces conteneurs. Côté code, l'approbation Direction existante DM les responsables via `telegram_staff_links.telegram_user_id` (table `staff`, `rank >= 2`), pas via un chat de groupe stocké en fichier.
+- **Conclusion** : `LOCK_PAY_DIRECTION_CHAT_ID` = un **chat ID Telegram** (groupe Direction, p.ex. `-100…`, ou user id d'un responsable) connu seulement du propriétaire. À poser une fois fourni : `npx supabase secrets set LOCK_PAY_DIRECTION_CHAT_ID=... --project-ref tawnusmfyvugqczaydat`. Non-bloquant pour le reste du déploiement (déjà en prod).
+
+## 2026-12-02 08:34 — Design reuse-first : supprimer l'env chat ID, réutiliser le ciblage Direction existant
+
+- **Question user (reuse-first)** : pourquoi déclarer `LOCK_PAY_DIRECTION_CHAT_ID` au lieu de réutiliser l'existant (notify) ?
+- **Constat code** :
+  - `lockpay_announce/notifyDirection` envoie un message avec **boutons inline actionnables** (`nav:lpb_attach:{deviceId}` / `nav:lpb_reject:{deviceId}`) via `api.telegram.org/bot{token}/sendMessage`, chat_id = env `LOCK_PAY_DIRECTION_CHAT_ID`. Ces callbacks doivent **revenir au bot xeption** (`telegram-bot-entry`) → ne peuvent PAS passer par le relais générique trigenys-notify (worker Cloudflare, fire-and-forget texte, ne sait pas câbler un callback vers notre bot).
+  - Le bot xeption cible **déjà** la Direction ailleurs : `requestActivation` boucle sur `result.notify_telegram_ids ?? []` (DM individuels des responsables `rank >= 2` résolus via `telegram_staff_links` + `staff`) avec boutons inline routés vers `actionActivation`. **Aucun env de groupe.**
+- **Décision proposée (à valider)** : abandonner `LOCK_PAY_DIRECTION_CHAT_ID` ; dans `lockpay_announce`, résoudre les destinataires Direction depuis la DB (même source que `requestActivation`) et envoyer via le bot xeption. → supprime le secret manquant (débloque), boutons toujours fonctionnels, plus RAIDER (réutilise la brique existante). Implémentation non commencée.
+
+## 2026-12-02 08:40 — Correction : passer par Trigenys Notify (infra mutualisée), PAS de bypass
+
+- **Correction du propriétaire (juste)** : l'API Telegram route le `callback_query` vers le bot **dont le token a émis le message**, indépendamment du service émetteur. Donc un relais (notify) PEUT porter des boutons inline dont les callbacks reviennent au bot Xeption — à condition d'émettre avec le **token du bot Xeption** (celui dont le webhook = `telegram-bot-entry`). Mon analyse précédente confondait « non implémenté dans notify » et « impossible via Telegram ».
+- **Décision retenue** : NE PAS contourner notify. Le propriétaire fait évoluer Trigenys Notify pour relayer des messages à boutons interactifs ; notify portera le ciblage Direction. Côté Xeption : `lockpay_announce` appellera l'endpoint notify au lieu de `api.telegram.org` direct → `LOCK_PAY_DIRECTION_CHAT_ID` devient caduc (ciblage géré par notify).
+- **Contrainte unique à respecter côté notify** : émettre avec le **token du bot Xeption**, sinon les callbacks (`nav:lpb_attach` / `nav:lpb_reject`) atterrissent sur le mauvais bot.
+- **État** : AUCUN changement de code. En attente du signal « notify à jour » du propriétaire avant de re-brancher `lockpay_announce`. Déploiement actuel en prod inchangé (annonce best-effort : reste valide sans notif, la Direction peut lister la file).
+
+## 2026-12-02 08:46 — Principe architectural acté (plateforme mutualisée)
+
+- **Principe (propriétaire)** : une limite d'un service transversal (Trigenys Notify) → on **enrichit le service transversal**, pas une implémentation par produit. Construit la plateforme mutualisée dans le temps. Enregistré en mémoire projet (`feedback-enrichir-service-transversal`).
+- **Conséquence Lock-Pay** : on ne garde pas l'envoi Telegram direct dans `lockpay_announce` ; on attend que Notify relaie les boutons (émis avec le token du bot Xeption) puis on branche `lockpay_announce` sur Notify. Toujours en attente du signal + du contrat d'endpoint Notify. Aucun code modifié.
+
+## 2026-12-02 08:57 — Contrat notify transmis au parent (rien déployé)
+Réponse à la demande du parent (session « xeption rapport ») : contrat exact que Trigenys Notify
+devra respecter pour la notif d'enrôlement Lock-Pay, sans secret.
+- **callback_data** (préfixe routeur `nav:`) : `nav:lpb_attach:<deviceId>` et `nav:lpb_reject:<deviceId>`,
+  deviceId = UUID complet 36 car. (51 octets < 64). Ne jamais tronquer le deviceId dans callback_data
+  (short-id 8 car. = affichage seul).
+- **Cible Direction** : env `LOCK_PAY_DIRECTION_CHAT_ID` aujourd'hui (à rendre caduc). Mécanisme réutilisable =
+  `notify_telegram_ids` (RPC `telegram_staff_link_by_phone`, tables `telegram_staff_links`+`staff`, `rank>=2`).
+  Notify doit cibler l'audience Direction via sa config de tenant Xeption, pas un chat_id passé par le produit.
+- **Payload proposé** `lockpay_announce`→notify (sans secret/PII) : `{ event:"lockpay.enroll.announce",
+  deviceId, model, androidRelease }` ; file `enrollment_request` clé par `device_id`. Alignement sur le
+  contrat que notify définira (champs structurés + callback_data, ou texte+boutons rendus).
+- **Token émetteur** : nom de variable `TELEGRAM_BOT_TOKEN` (bot Xeption, valeur non transmise) — notify doit
+  émettre avec ce bot pour que les callbacks reviennent au webhook `telegram-bot-entry`.
+État : aucun code modifié, prod inchangée. Re-câblage de `lockpay_announce` (retrait `LOCK_PAY_DIRECTION_CHAT_ID`,
+appel endpoint notify) à faire une fois notify prêt + validation Anjl.
+
+## 2026-12-02 10:08 — Intégration Notify dispatch V1 (PRÉPARATION, flag OFF)
+
+Préparation du cutover vers Trigenys Notify (dispatch Telegram interactif V1). **Rien activé, rien
+déployé, rien appliqué en base, rien commité.** Chemin direct actuel (`notifyDirection` via
+`api.telegram.org` + `LOCK_PAY_DIRECTION_CHAT_ID`) conservé et DÉFAUT. `LOCK_PAY_DIRECTION_CHAT_ID`
+intact.
+
+**Fichiers touchés (non commités) :**
+- `supabase/functions/_shared/lockPayNotifyDispatch.ts` (NOUVEAU) — client Notify V1 : helpers purs
+  (`dispatchEventKey`, `sha256Hex`, `dispatchId`, `buildDispatchText`, `buildDispatchPayload`,
+  `classifyDispatchResult`, `retryDecision`) + I/O (`resolveDirectionRecipients` rang≥2 DM dédupliqués,
+  `dispatchAnnounceToNotify` fanout 1 req/destinataire + throttle + backoff 429 + outbox durable).
+  `callback_data` = UUID complet (`nav:lpb_attach:<uuid>` / `nav:lpb_reject:<uuid>`, 51 o ≤ 64).
+- `supabase/functions/lockpay_announce/index.ts` — ajout `announceDirection(...)` qui branche sur le
+  flag ; les 2 points d'appel (reopen, insert) passent par lui. Direct par défaut.
+- `supabase/migrations/20261202_001_lock_pay_notify_dispatch.sql` (NOUVEAU, **NON APPLIQUÉE**) — outbox
+  `lock_pay.notify_dispatch` (PK=id sha256, `device_id uuid`, RLS forced, service_role only,
+  REVOKE PUBLIC/anon/authenticated). Introspection READ-ONLY préalable : table absente, device_id uuid.
+- `tests/lock-pay-notify-dispatch.test.ts` (NOUVEAU, gitignore → `git add -f`) — 12 tests, verts.
+
+**Flag :** `LOCK_PAY_NOTIFY_DISPATCH` (défaut faux). Nouveau chemin actif seulement si
+`LOCK_PAY_NOTIFY_DISPATCH=true` ET `NOTIFY_BASE_URL` ET `XEPTION_NOTIFY_INGEST_KEY` (credential
+producteur Xeption EXISTANT réutilisé, jamais dans .env/git). Noms de variables uniquement, aucune valeur.
+
+**Preuve :** `npx vitest run tests/lock-pay-notify-dispatch.test.ts` → 12/12 ; non-régression
+`tests/lock-pay-enrollment-request.test.ts` → 18/18. Diff sans mojibake.
+
+**Étapes de cutover restantes (ordre, sur OK Anjl) :**
+1. Poser `XEPTION_NOTIFY_INGEST_KEY` (déjà des 2 côtés) + `NOTIFY_BASE_URL` côté Xeption.
+2. Appliquer la migration outbox : `npm run db:apply -- supabase/migrations/20261202_001_lock_pay_notify_dispatch.sql`.
+3. Côté Notify (ChatGPT) : migrations D1 0008+0009, `TELEGRAM_PROJECTS_JSON`, puis `TELEGRAM_DISPATCH_ENABLED=true`.
+4. `LOCK_PAY_NOTIFY_DISPATCH=true` côté Xeption + redéployer `lockpay_announce`.
+5. Test staging : compte staff lié+consentant rang≥2 (identité bot, 2 boutons, routage callback, dédup).
+6. Seulement APRÈS validation : retirer `LOCK_PAY_DIRECTION_CHAT_ID`.
+
+**Dette assumée :** resolver destinataires (`resolveDirectionRecipients`) duplique le pattern
+`managerTelegramIds`/`staffByAuthUser` de `telegram-bot-entry/index.ts` (laissé INCHANGÉ par le
+contrat point 3) — à unifier dans un resolver `_shared` au cutover.
+
+## 2026-12-02 10:14 — Correctif contrat notify (auth réutilisée + 429 quota distinct)
+
+Suite au contrat actualisé (PR #78+#79 mergées) relayé par la session parente. Toujours flag OFF,
+rien commité/déployé/appliqué.
+
+- **Auth** : confirmé `XEPTION_NOTIFY_INGEST_KEY` (credential producteur EXISTANT réutilisé), pas de
+  nouveau secret. Le module prend `ingestKey` en param ; `lockpay_announce` lit `env("XEPTION_NOTIFY_INGEST_KEY")`.
+  Commentaire périmé (ancien `TELEGRAM_XEPTION_INGEST_KEY`) corrigé.
+- **429 quota notify ≠ 429 Telegram** : ajout `parseRetryAfterMs()` (pur) + `retryDecision()` étendu
+  (3e param `retryAfterMs`, défaut null → comportement Telegram inchangé). Avec `Retry-After` =
+  respecté mais borné à `RETRY_AFTER_CAP_MS` (2000 ms) ; au-delà → stop en requête (outbox laissée
+  `retry` pour réconciliation, pas de blocage 60 s dans l'Edge Function). `postWithBackoff` lit
+  l'en-tête sur 429. Commentaire « pas de quota V1 » remplacé par quotas réels (60/h projet + 10/h dest.).
+
+**Preuve** : 35 tests verts (17 dispatch + 18 non-régression). Diff sans mojibake.
+
+**Reste à faire (cutover, OK Anjl)** : inchangé — voir entrée 10:08. Tranche 3 (rachat boutique staff)
+toujours à faire. E2E réel sur device Anjl à planifier.

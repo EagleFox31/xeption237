@@ -29,6 +29,7 @@ import {
   truncateOrNull,
   type ExistingEnrollRequest,
 } from "../_shared/lockPayEnrollmentRequest.ts";
+import { dispatchAnnounceToNotify } from "../_shared/lockPayNotifyDispatch.ts";
 
 const env = (name: string): string | undefined => globalThis.Deno?.env.get(name);
 
@@ -123,6 +124,43 @@ async function notifyDirection(
   } catch (e) {
     console.error("[lock_pay] notifyDirection threw", (e as Error)?.message);
   }
+}
+
+/**
+ * Notifie la Direction de l'annonce modèle B, en choisissant le canal.
+ *
+ * ⚠️ PRÉPARATION DU CUTOVER. Par DÉFAUT le chemin DIRECT (`notifyDirection` via api.telegram.org +
+ * `LOCK_PAY_DIRECTION_CHAT_ID`) reste actif. Le nouveau circuit Notify (boutons relayés, callbacks
+ * revenant au bot émetteur) ne s'active QUE si `LOCK_PAY_NOTIFY_DISPATCH` est vrai ET que
+ * `NOTIFY_BASE_URL` + `XEPTION_NOTIFY_INGEST_KEY` sont posés. Tant que le flag est faux (défaut), le
+ * nouveau code n'est jamais appelé. Les deux chemins sont exclusifs (pas de double envoi).
+ */
+async function announceDirection(
+  supabase: ReturnType<typeof createClient>,
+  botToken: string | undefined,
+  directionChatId: string | undefined,
+  deviceId: string,
+  model: string | null,
+  androidRelease: string | null,
+  announceCount: number,
+): Promise<void> {
+  const dispatchOn = (env("LOCK_PAY_NOTIFY_DISPATCH") ?? "").toLowerCase() === "true";
+  const baseUrl = env("NOTIFY_BASE_URL");
+  const ingestKey = env("XEPTION_NOTIFY_INGEST_KEY");
+  if (dispatchOn && baseUrl && ingestKey) {
+    await dispatchAnnounceToNotify({
+      supabase,
+      baseUrl,
+      ingestKey,
+      deviceId,
+      announceCount,
+      model,
+      androidRelease,
+    });
+    return;
+  }
+  // Défaut (cutover non activé) : envoi direct inchangé.
+  await notifyDirection(botToken, directionChatId, deviceId, model, androidRelease);
 }
 
 /**
@@ -230,7 +268,7 @@ async function handleAnnounceModelB(
       console.error("[lock_pay] enrollment_request reopen failed", error.message);
       return json({ error: "server_error" }, 500);
     }
-    await notifyDirection(botToken, directionChatId, deviceId, model, androidRelease);
+    await announceDirection(supabase, botToken, directionChatId, deviceId, model, androidRelease, decision.nextAnnounceCount);
     return json({ ok: true }, 200);
   }
 
@@ -272,7 +310,7 @@ async function handleAnnounceModelB(
     return json({ error: "server_error" }, 500);
   }
 
-  await notifyDirection(botToken, directionChatId, deviceId, model, androidRelease);
+  await announceDirection(supabase, botToken, directionChatId, deviceId, model, androidRelease, 1);
   return json({ ok: true }, 200);
 }
 

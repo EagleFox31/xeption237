@@ -217,6 +217,10 @@ async function sendPhoto(chatId: number | string, bytes: Uint8Array, caption: st
   const form = new FormData();
   form.append("chat_id", String(chatId));
   form.append("caption", caption);
+  // Les légendes sont rédigées en HTML (ex. buildAppDownloadCaption) : sans parse_mode, Telegram
+  // affiche les balises <b>…</b> en clair. Toutes les légendes appelantes sont du HTML sûr (texte
+  // neutre ou URL échappée via escapeHtml).
+  form.append("parse_mode", "HTML");
   form.append("photo", new Blob([bytes as BlobPart], { type: "image/png" }), "provisioning.png");
   const res = await fetch("https://api.telegram.org/bot" + token + "/sendPhoto", {
     method: "POST",

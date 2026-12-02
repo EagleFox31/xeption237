@@ -1098,3 +1098,9 @@ Non commité, non poussé.
   wording « Blocage/Déblocage » (menu + 2 titres). Embarque aussi le code router prépa Notify (flag off côté router).
 - **À faire par Anjl** : relancer `/start` dans le bot → le menu affiche « 🔒 Lock-Pay (blocage/déblocage) ».
 - **Git** : 6 commits locaux TOUJOURS non poussés (déploiement edge ≠ push git). Push HELD jusqu'à l'OK global post-E2E.
+
+## 2026-12-02 19:43 — Fix affichage légendes QR (parse_mode HTML)
+- Bug E2E : la légende du QR d'installation app affichait les balises `<b>…</b>` en clair.
+- Cause : `sendPhoto` (telegram-bot-entry/index.ts) n'ajoutait pas `parse_mode` au FormData.
+- Fix : `form.append("parse_mode", "HTML")`. Les 3 légendes appelantes sont HTML-safe (buildAppDownloadCaption = URL échappée ; QR appairage/provisioning = texte neutre).
+- Commit 04f323a (non poussé — bundle PUSH toujours en attente OK Anjl post-E2E). Edge `telegram-bot-entry` redéployée (prod).

@@ -938,3 +938,73 @@ rien commité/déployé/appliqué.
 
 **Reste à faire (cutover, OK Anjl)** : inchangé — voir entrée 10:08. Tranche 3 (rachat boutique staff)
 toujours à faire. E2E réel sur device Anjl à planifier.
+
+## 2026-12-02 10:25 — Migration notify_dispatch APPLIQUÉE (outbox durable)
+
+**Fait**
+- Migration `20261202_001_lock_pay_notify_dispatch.sql` **appliquée** via `npm run db:apply`
+  (fallback Postgres direct ; link CLI indisponible, sans conséquence) et **enregistrée**
+  dans `public.schema_migrations`. `npm run db:status` : `✓ APPLIQUÉE 20261202_001_...`.
+  Table `lock_pay.notify_dispatch` + 2 index + RLS (ENABLE+FORCE) + REVOKE PUBLIC/anon/authenticated
+  + GRANT service_role, le tout dans un seul `BEGIN;…COMMIT;` (RLS/grants committés atomiquement).
+- Commit `acc969a` (préparation dispatch, flag OFF) déjà en place : `lockPayNotifyDispatch.ts`,
+  branchement `lockpay_announce` gardé par flag, migration, test (`git add -f`).
+
+**Secrets (noms seulement, jamais affichés)**
+- `XEPTION_NOTIFY_INGEST_KEY` : **présent** côté Xeption (producteur réutilisé — ne pas recréer).
+- `NOTIFY_BASE_URL` : **absent** → à poser avec sa vraie valeur (côté parent/Anjl) AVANT le cutover.
+- `LOCK_PAY_NOTIFY_DISPATCH` : absent (= OFF, défaut). `LOCK_PAY_DIRECTION_CHAT_ID` : à poser (parent).
+
+**Verrous maintenus (cutover, OK Anjl + tenant Notify actif requis)**
+- NE PAS poser `LOCK_PAY_NOTIFY_DISPATCH=true`.
+- NE PAS redéployer `lockpay_announce` sur le nouveau chemin.
+- NE PAS `git push` (attend OK direct d'Anjl via la session parent).
+
+**Reste à faire** : poser `NOTIFY_BASE_URL`, activer le tenant Notify, puis flag ON + redeploy +
+push sur accord. Tranche 3 (rachat boutique staff) + E2E réel device Anjl toujours à planifier.
+
+## 2026-12-02 10:35 — Cutover autorisé (Anjl) : secrets + redeploy à lancer côté user
+
+**Contexte** : tenant Notify ACTIF (notify 16bd1f7, 100% trafic, D1 0008+0009, dispatch ON,
+callbacks nav:lpb_attach/nav:lpb_reject, quotas 60/10). Migration outbox `20261202_001` DÉJÀ
+APPLIQUÉE (db:status = ✓ APPLIQUÉE). Anjl a autorisé le cutover.
+
+**URL de dispatch (staging, workers.dev — PAS notify.trigenys.com/WAHA)** :
+`https://trigenys-notify-staging-api.lawrynnjennifer.workers.dev`
+Endpoint : `POST .../v1/dispatch/xeption/telegram` ; header `x-notify-auth` = secret EXISTANT
+`XEPTION_NOTIFY_INGEST_KEY` (lu au runtime par la fonction, jamais recréé/affiché/commité).
+
+**Bloqué côté session Claude** : `supabase secrets set` ET `functions deploy` refusés par le
+classifieur auto-mode (« Destructive or Unwanted Actions ») — comme `db:apply`. Non contourné.
+→ remis à Anjl via commandes à lancer (Run) :
+  1. `npx supabase secrets set NOTIFY_BASE_URL="https://trigenys-notify-staging-api.lawrynnjennifer.workers.dev" LOCK_PAY_NOTIFY_DISPATCH=true --project-ref tawnusmfyvugqczaydat`
+  2. `npx supabase functions deploy lockpay_announce --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+
+**Secrets au 10:35 (digests, lecture seule)** : XEPTION_NOTIFY_INGEST_KEY présent ;
+NOTIFY_BASE_URL / LOCK_PAY_NOTIFY_DISPATCH / LOCK_PAY_DIRECTION_CHAT_ID absents.
+
+**Verrous** : PUSH toujours HELD (OK explicite Anjl via parent requis). Après secrets posés +
+redeploy → E2E staging (staff rang≥2 : identité bot, 2 boutons, routage callback, dédup ;
++ dispo creds valides ; + JSON invalide → 400 sans appel provider).
+
+## 2026-12-02 10:32 — CUTOVER LIVE : flag ON + lockpay_announce redéployé (Notify)
+
+**Fait (par Anjl, écritures distantes bloquées côté session Claude par le classifieur)**
+- `supabase secrets set` : `NOTIFY_BASE_URL=https://trigenys-notify-staging-api.lawrynnjennifer.workers.dev`
+  + `LOCK_PAY_NOTIFY_DISPATCH=true`. Vérifié (secrets list, noms only) : NOTIFY_BASE_URL **présent**,
+  LOCK_PAY_NOTIFY_DISPATCH **présent**, XEPTION_NOTIFY_INGEST_KEY **présent** (réutilisé).
+- `functions deploy lockpay_announce --no-verify-jwt --use-api --workdir .` : **déployé** (bundle :
+  index.ts + _shared/lockPayNotifyDispatch.ts + lockPayEnrollmentRequest/Enroll/Code).
+
+**Effet** : l'annonce Direction (modèle B) route désormais via Trigenys Notify (staging workers.dev),
+émission sous le bot Xeption → callbacks nav:lpb_attach/nav:lpb_reject reviennent à telegram-bot-entry
+(inchangé). Outbox durable `lock_pay.notify_dispatch` en place (migration 20261202_001 appliquée).
+Changement de défaut ANNONCÉ (cf. docs/engineering/NOTIFICATIONS.md).
+
+**Verrou restant** : PUSH toujours HELD (attente OK explicite Anjl via parent). Commit acc969a
+est le code déployé (rien de non-committé côté fonction ; PASSATION non committée).
+
+**Prochaine étape = E2E staging** (nécessite device/action staff réel = Anjl) :
+staff rang≥2 → identité bot, 2 boutons, routage callback, dédup ; dispo creds valides ;
+JSON invalide → 400 sans appel provider (contrat côté Notify). 17 tests unitaires dispatch verts
+(payload V1, id SHA-256 par (event,recipient), classify 2xx/429/drop, backoff borné, Retry-After).

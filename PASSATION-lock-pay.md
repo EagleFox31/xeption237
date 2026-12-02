@@ -1109,3 +1109,9 @@ Non commité, non poussé.
 - Constat E2E (Anjl) : le QR d'install mène à une APK dont les écrans (« Appairer l'appareil », « Méthode 2 scans ») ne sont PAS les maquettes validées.
 - Cause : l'APK posée sur `https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk` est une vieille build debug. Le bot ne fait que servir cette URL (`lockPayApkUrl()` → env `LOCK_PAY_APK_URL` sinon défaut).
 - Action : rebuild de l'app Android avec maquettes validées + ré-upload à la même URL (session app/frontend), OU poser env `LOCK_PAY_APK_URL` vers la nouvelle URL (pas de redéploiement code requis). Hors scope backend.
+
+## 2026-12-02 19:52 — APK Modèle B jamais uploadée (attente Anjl)
+- Session android (local_496d7134, PR #1) confirme : sync.flux sert une build PÉRIMÉE Modèle A. La build Modèle B à jour (commit c018fb7, branche feat/device-ui-immersive) est UNIQUEMENT locale chez elle : android/app/build/outputs/apk/debug/app-debug.apk, 31 959 220 o, sha256 4bfa8c6f110e2e16e817c44567265c1d9357613b47a9f7418b5c8fc1a143ff2c.
+- Verrou : upload sur VPS/sync.flux = modif infra → accord explicite Anjl requis. Backend n'a pas l'APK ; il ne fait que servir l'URL (LOCK_PAY_APK_URL).
+- Ambiguïté à lever avec Anjl : « maquettes validées » = écrans auto-enrôlement Modèle B (livrés), ou refonte UI immersive distincte ? 
+- Prochaine étape : Anjl autorise l'upload (puis la session android donne la commande / transmet l'APK), OU précise quelle build servir.

@@ -102,6 +102,8 @@ import {
   handleEnrollReply as handleEnrollReplyExt,
   screenEnrollConfirm as screenEnrollConfirmExt,
   actionEnrollConfirm as actionEnrollConfirmExt,
+  screenEnrollAttach as screenEnrollAttachExt,
+  actionEnrollReject as actionEnrollRejectExt,
   parseLpeTag,
   type EnrollDeps,
   type EnrollStep
@@ -3158,7 +3160,9 @@ function lockPayDeps(): LockPayDeps {
     operatorSecret: Deno.env.get("LOCK_PAY_OPERATOR_SECRET") ?? "",
     homeRow,
     cbFits,
-    escapeHtml
+    escapeHtml,
+    // Modèle B par défaut : le bouton « Enrôler (appairage) » (modèle A push) n'apparaît que si activé.
+    showPairPush: (Deno.env.get("LOCK_PAY_ENABLE_PAIR_PUSH") ?? "").trim() === "1"
   };
 }
 
@@ -3202,6 +3206,10 @@ const handleEnrollReply = (staff: StaffMember, step: EnrollStep, text: string) =
 const screenEnrollConfirm = (staff: StaffMember, countRaw: string) =>
   screenEnrollConfirmExt(staff, countRaw, enrollDeps());
 const actionEnrollConfirm = (staff: StaffMember) => actionEnrollConfirmExt(staff, enrollDeps());
+const screenEnrollAttach = (staff: StaffMember, deviceId: string) =>
+  screenEnrollAttachExt(staff, deviceId, enrollDeps());
+const actionEnrollReject = (staff: StaffMember, deviceId: string) =>
+  actionEnrollRejectExt(staff, deviceId, enrollDeps());
 
 async function handleCashReportReply(staff: StaffMember, tag: CrTag, text: string): Promise<Screen> {
   const supabase = db();
@@ -3906,6 +3914,18 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
       return;
     }
     screen = deniedScreen();
+  } else if (action === "lpb_attach") {
+    // Modèle B : « Rattacher » depuis la notif « appareil non rattaché » (bouton de `lockpay_announce`).
+    // Amorce le brouillon avec le deviceId de la file puis prompt réf client en NOUVEAU message (force_reply).
+    if (staff.rank >= RANK_DIRECTION) {
+      const s = await screenEnrollAttach(staff, parts[2] ?? "");
+      await telegram("sendMessage", { chat_id: chatId, text: s.text, parse_mode: "HTML", reply_markup: s.reply_markup });
+      return;
+    }
+    screen = deniedScreen();
+  } else if (action === "lpb_reject") {
+    // Modèle B : « Ignorer » depuis la notif → marque la file `rejected` (gardé sur `announced`).
+    screen = staff.rank >= RANK_DIRECTION ? await actionEnrollReject(staff, parts[2] ?? "") : deniedScreen();
   } else if (action === "lpe_n") {
     // Choix du nombre de tranches → écran de confirmation (boutons inline, edit possible).
     screen = staff.rank >= RANK_DIRECTION ? await screenEnrollConfirm(staff, parts[2] ?? "") : deniedScreen();

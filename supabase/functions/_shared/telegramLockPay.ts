@@ -64,6 +64,12 @@ export interface LockPayDeps {
   escapeHtml: (value: string) => string;
   /** Injection pour les tests ; défaut = fetch global. */
   fetchImpl?: typeof fetch;
+  /**
+   * Affiche le bouton « Enrôler (appairage) » (modèle A push, 1 QR d'appairage côté staff). Désactivé
+   * par défaut au profit du modèle B (1 scan = QR d'install, auto-annonce) ; le handler `lp_enroll_push`
+   * reste branché pour un accès direct éventuel. Piloté par `LOCK_PAY_ENABLE_PAIR_PUSH` côté routeur.
+   */
+  showPairPush?: boolean;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -155,12 +161,17 @@ export async function screenLockPayDevices(
   if (error) return serviceUnavailable(homeRow, "requête lock_pay", error);
 
   // Enrôler un nouvel appareil à échéancier (crée device + QR de provisioning via l'edge enroll_device).
-  // Appairage (push) : le téléphone scanne UN QR d'appairage puis se provisionne seul → voie recommandée.
-  const enrollPushRow: InlineButton[] = [{ text: "➕ Enrôler (appairage)", callback_data: "nav:lp_enroll_push" }];
+  // Appairage (push) : le téléphone scanne UN QR d'appairage puis se provisionne seul. Caché par défaut
+  // (modèle B : 1 scan = QR d'install, auto-annonce) ; réactivable via `showPairPush` (env routeur).
+  const enrollPushRow: InlineButton[] | null = deps.showPairPush
+    ? [{ text: "➕ Enrôler (appairage)", callback_data: "nav:lp_enroll_push" }]
+    : null;
   // 2 scans : voie classique (scan de l'identité du téléphone, puis QR de provisioning affiché à scanner).
   const enrollRow: InlineButton[] = [{ text: "➕ Enrôler (2 scans)", callback_data: "nav:lp_enroll" }];
   // Poster un QR pour installer l'app cliente sur le téléphone à équiper (QR géré par le routeur).
   const appRow: InlineButton[] = [{ text: "📲 Télécharger l'app Lock-Pay", callback_data: LOCK_PAY_APP_DOWNLOAD_CB }];
+  // Rangées d'enrôlement affichées (appairage optionnel en tête).
+  const enrollRows: InlineButton[][] = enrollPushRow ? [enrollPushRow, enrollRow] : [enrollRow];
 
   const rows = (data ?? []) as LockPayDeviceRow[];
   if (rows.length === 0) {
@@ -168,7 +179,7 @@ export async function screenLockPayDevices(
       text:
         "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
         "<i>Aucun appareil actif à débloquer pour le moment.</i>",
-      reply_markup: { inline_keyboard: [enrollPushRow, enrollRow, appRow, homeRow] },
+      reply_markup: { inline_keyboard: [...enrollRows, appRow, homeRow] },
     };
   }
 
@@ -189,7 +200,7 @@ export async function screenLockPayDevices(
       "🔒 <b>Lock-Pay — Déblocage</b>\n\n" +
       "Choisissez l'appareil à débloquer après paiement :\n\n" +
       lines.join("\n"),
-    reply_markup: { inline_keyboard: [enrollPushRow, enrollRow, appRow, ...buttons, homeRow] },
+    reply_markup: { inline_keyboard: [...enrollRows, appRow, ...buttons, homeRow] },
   };
 }
 

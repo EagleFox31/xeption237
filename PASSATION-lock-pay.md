@@ -638,3 +638,191 @@ Réponse de la session lock-pay-android (branche `feat/device-ui-immersive`, HEA
   OU tester avec l'installé en l'état (contenu incertain). Flux cible = 2 scans quoi qu'il arrive tant que l'app
   n'implémente pas l'appairage-push.
 - **Prochaine étape** : trancher la republication de l'APK ; test enrôlement 2 scans ; (plus tard) release signée + appairage-push app.
+
+## 2026-12-01 19:33 — Appairage-push 1-scan : contrat passé à l'app, implémenté côté Android
+
+- **Contexte** : le user veut l'enrôlement à 1 scan. Backend/bot déjà déployés (lockpay_announce +
+  lockpay_provision_status, anon). Moitié app absente (confirmé par lock-pay-android : 0 occurrence
+  PAIR1/announce/provision_status). Test actuel = PROV1 2-scans.
+- **Fait** : contrat exact (QR LOCKPAY-PAIR1|{pairCode 12 chars}, POST announce, polling provision_status
+  ~3s → status ready + config = chaîne LOCKPAY-PROV1 identique au scan 2, puis ack:true) écrit dans la note
+  partagée `contrat-appairage-push-android.md` et transmis à lock-pay-android (local_496d7134).
+  Point clé : `config` réutilise le parseur PROV1 existant de l'app → seul le chemin d'acquisition change.
+- **Android a répondu** : code complet, tests core verts (EXIT 0), build debug en cours (~2-3 min).
+  Branche feat/device-ui-immersive, PR #1.
+- **Backend** : RIEN à changer, rien déployé/commité ce tour. Les 2 edge functions étaient déjà en prod.
+- **Verrou/invariant respecté** : 1-scan = accélérateur, PROV1 2-scans gardé en repli (timeout polling).
+- **Prochaine étape** : attendre le résultat du build Android ; décision APK en ligne (30 513 381 o) ≠ build
+  courant toujours ouverte (republier un debug connu vs tester en l'état).
+
+## 2026-12-01 19:38 — Déploiement lockpay_announce + provision_status (1-scan réellement en prod)
+
+Découverte en testant la question backend remontée par la session Android (« clé anon omise ? ») :
+les deux fonctions du flux appairage-push 1-scan étaient **commitées (6dbea29) mais JAMAIS déployées**
+en prod — le gateway renvoyait `{"code":"NOT_FOUND"}`. L'app aurait tapé du 404. Corrigé.
+
+- **Déployées** ce jour via la commande projet (`--no-verify-jwt --use-api --workdir .`, ref `tawnusmfyvugqczaydat`) :
+  `lockpay_announce`, `lockpay_provision_status`. Assets uploadés : index.ts + `_shared/lockPayEnroll.ts` + `_shared/lockPayCode.ts`.
+- **Vérifié en prod, anonyme (SANS apikey ni Authorization)** :
+  - `POST lockpay_provision_status {pairCode:"23456789ABCD"}` → `pair_not_found` 404 (atteint la fonction, pas le gateway).
+  - `POST lockpay_announce {pairCode:"23456789ABCD",deviceId:"000…0"}` → `pair_not_found` 404.
+  - `POST lockpay_announce {pairCode:"bad",…}` → `pair_code_invalid` 400 (validation OK).
+  - `device_heartbeat {}` → `device_id_required` 400 (sanity, déjà en prod).
+- **Réponse à la question Android** : `--no-verify-jwt` route sans en-tête d'auth → **omettre la clé anon est CORRECT**.
+  Note de contrat corrigée (elle demandait à tort un `apikey`) : `contrat-appairage-push-android.md`.
+- **Git** : les 2 fonctions sont déjà dans git (commit 6dbea29), working tree propre → rien de déployé hors git.
+- **Invariant respecté** : le 1-scan reste un ACCÉLÉRATEUR ; le PROV1 2-scans demeure le repli, le code HMAC hors ligne reste source de vérité.
+- **Reste** : l'app Android commite/pousse son flux (feat/device-ui-immersive, HEAD de335ee) ; E2E 1-scan sur appareil réel ; décision republication APK (build connu vs en l'état) toujours ouverte.
+
+## 2026-12-01 19:51 — Remplacement APK VPS : pas de sha256 en base (vérifié)
+- **Contexte** : le parent (session « xeption rapport ») a remplacé l'APK du VPS par le build 1-scan `5f157c1` à l'URL canonique inchangée (`https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk`, taille 31 959 656 o, sha256 `d2e8bcbe312ee40f88a38521157540cf2ee5734fd68f9e7e686cf98422774e8f`, ancien build en `.bak`), et demandait de « mettre à jour la ligne active de `lock_pay.app_release` pour que le sha256/intégrité pointe sur ce build ».
+- **Introspection prod (lecture seule)** : `lock_pay.app_release` n'a **AUCUNE colonne sha256/checksum**. Colonnes réelles : `id uuid`, `version_code bigint`, `download_url text`, `is_active bool`, `notes text`, `created_at`, `updated_at`. Ligne active unique : `v2`, `is_active=true`, download_url = URL canonique.
+- **`device_heartbeat`** (`supabase/functions/device_heartbeat/index.ts` l.131-148) ne `select` que `version_code, download_url` et ne renvoie que `target_version_code` + `download_url` → **aucune vérification d'intégrité côté serveur**. L'app décide la MAJ sur la seule base du `version_code` (UpdatePolicy monotone).
+- **Conclusion** : remplacer le fichier APK à la même URL sans changer le `version_code` = **zéro écriture DB nécessaire**, le heartbeat reste cohérent (`target=2` + même URL). Un UPDATE ne serait utile que si le `version_code` du nouveau build montait (ex. 3) — à confirmer côté manifest Android.
+- **Tentative** de consigner l'identité du build (sha256, commit, taille) dans `app_release.notes` à titre d'audit : **bloquée par le classifier auto mode** (écriture DB prod). Non essentielle → non refaite. `notes` reste `null`.
+- **Rien écrit en base.** Si le build a bumpé le `version_code`, ou si on veut un contrôle d'intégrité réel (nouvelle colonne + heartbeat qui la sert + app qui vérifie), c'est une évolution à part (migration additive), hors scope de ce remplacement.
+- **Clôture (parent confirmé)** : le build `5f157c1` garde `versionCode=2` (vérifié dans `app/build.gradle.kts` + `output-metadata.json`, versionName 0.1.1). Donc **aucune écriture structurelle** : ligne active `version_code=2` + download_url inchangée restent cohérentes, `device_heartbeat` renvoie toujours `target=2` + la même URL (qui sert désormais le nouveau fichier). Dossier APK/release clos. Reste ouvert, non backend : E2E 1-scan sur appareil réel, APK release signé.
+- **Note d'audit écrite (approbation user explicite)** : `update lock_pay.app_release set notes=… where is_active=true` → 1 ligne (v2). `notes` consigne désormais : build `5f157c1`, versionName 0.1.1 / versionCode 2, sha256 `d2e8bcbe…74e8f`, taille 31 959 656 o, remplacement VPS du 2026-12-01, et le rappel que `device_heartbeat` ne vérifie pas l'intégrité. `updated_at` rafraîchi. **Aucune autre colonne modifiée** (purement traçabilité). C'est la seule écriture DB de ce dossier.
+- **Vérif end-to-end (session Android)** : l'URL canonique sert bien le nouveau build — HTTP 200, content-length 31 959 656 o et sha256 `d2e8b…74e8f` identiques à l'APK local, ancien build en `.bak`. Base ↔ fichier servi ↔ build cohérents. **Dossier APK/release 1-scan entièrement clos.**
+
+## 2026-12-01 19:59 — Comment obtenir un QR d'appairage 1-scan valide (test Anjl)
+
+Question du parent : comment Anjl obtient un QR `LOCKPAY-PAIR1|{pairCode}` reconnu par
+`lockpay_announce`/`lockpay_provision_status` et pour lequel le backend livre une config « ready ».
+
+Réponse (vérifiée dans le code réel) :
+- **Génération = bot Telegram, réservé Direction.** Menu Lock-Pay → bouton « ➕ Enrôler (appairage) »
+  (callback `nav:lp_enroll_push`, `telegram-bot-entry/index.ts:3885`). `screenEnrollStartPush`
+  (`_shared/telegramLockPayEnroll.ts:209`) insère une ligne `lock_pay.pairing`
+  (`pair_code`=`generatePairCode()` 12 car., `status='pending'`, `expires_at`=+30 min) et poste le QR en photo.
+- **Passage à `ready` = PAS automatique.** `lockpay_provision_status` ne fait que LIRE l'état. Chaîne :
+  `pending` (bot) → `announced` (tel POST `lockpay_announce`, notifie le staff) → le staff reçoit
+  « configurer les échéances », saisit dossier + tranches → **Confirmer** → `actionEnrollConfirm` appelle
+  `enroll_device` puis écrit `config`=payload PROV1 + `status='ready'` (update gardé sur `status='announced'`,
+  `telegramLockPayEnroll.ts:576`). C'est le staff/Direction qui déclenche `ready`, pas le polling.
+- **Table `lock_pay.pairing`** (migr. `20261130_002`) : service_role uniquement (RLS ENABLE+FORCE, aucun
+  grant anon/authenticated). `config` = PROV1 en clair UNIQUEMENT entre confirm staff et ack tel (TTL 30 min),
+  remis à NULL à l'ack/expiration. Pas de FK device (le device n'existe qu'au confirm).
+- **Aucun pairCode de test pré-existant** : éphémère (30 min), créé à la demande. En générer un live au
+  moment où Anjl scanne. Fabriquer un `config` à la main est déconseillé (le PROV1 contient un
+  `device_secret` qui doit être chiffré AES dans `device` — seul `enroll_device` le fait correctement).
+- **Parcours de test recommandé** : Direction ouvre le bot → Lock-Pay → « Enrôler (appairage) » → QR affiché
+  → Anjl scanne < 30 min → le tel s'annonce → Direction remplit dossier + échéances → Confirmer → config
+  livrée par polling → le tel se provisionne. Repli si timeout/réseau : PROV1 2-scans.
+
+## 2026-12-01 20:09 — Plan backend modèle B (1 scan = QR install) — PLAN only
+
+Tâche du pair "xeption rapport" : plan d'implémentation modèle B sur surfaces backend. Introspection
+prod READ-ONLY faite (device, pairing, enroll_draft, installment, device_audit). Faits décisifs :
+- `device.device_secret_encrypted` **NOT NULL** ; `device_status_check` = ('active','locked','settled')
+  (à ne pas altérer, AGENTS règle 6) ; `installment.device_id` FK ON DELETE CASCADE → device.id (uuid) ;
+  `enroll_device` upsert déjà par device_id fourni + minte le secret → inchangé.
+
+Décision d'archi retenue : **ne pas créer de ligne `device` à l'annonce**. Nouvelle table de file
+`lock_pay.enrollment_request` (clé deviceId) ; la vraie ligne device est créée seulement au Confirm
+Direction (comme modèle A). Secret HMAC **minté serveur-side au Confirm** (recommandé vs on-device du
+cadrage) → zéro régression crypto, app reçoit le secret via PROV1 à `ready` comme aujourd'hui.
+
+Surfaces : announce branche B (sans pairCode, upsert file + notif Direction, claim_secret anti-hijack) ;
+provision_status branche par deviceId ; enroll_device inchangé + glue bot (écrit config dans la file) ;
+notif bot « appareil non rattaché » + boutons lpb_attach/lpb_reject (chat Direction via secret
+LOCK_PAY_DIRECTION_CHAT_ID) ; bouton appairage A masqué derrière flag, pas supprimé.
+
+Migration : 1 seul objet neuf (table enrollment_request), additive, idempotente, RLS service_role only,
+zéro mutation des objets existants (A + 2-scans intacts). Préfixe 20261201_NNN à déterminer.
+
+Reco anti-spam : (c) socle obligatoire (dédup+rate-limit notif + claim_secret) + (b) secret d'install
+embarqué en filtre bon marché ; (a) refusée. Garde-fou financier inchangé = Confirm Direction.
+
+Plan complet : side-session-notes/local_4e5059b1.../plan-backend-modele-B-1scan-install.md
+**Aucun code / migration / déploiement tant qu'Anjl n'a pas donné le go.** Rien de nouveau déployé,
+rien de nouveau commité ce tour-ci (PASSATION seule modifiée).
+
+## 2026-12-01 20:58 — Arbitrage contrat de signature modèle B (A vs B) — PLAN only
+
+Décision gating soulevée par la session app (local_496d7134) : rôle du `device_secret` dans le
+contrat de signature (A = secret = clé HMAC générée on-device ; B = secret = simple jeton d'auth,
+clé HMAC = deviceId « comme aujourd'hui »).
+
+**Tranché sur preuve code (`_shared/lockPayCode.ts`)** : le code de déblocage hors ligne est DÉJÀ
+signé avec `device_secret` comme clé HMAC (`generateUnlockCode(deviceSecret, …)` serveur +
+`findValidUnlockCode(deviceId, deviceSecret, …)` app). Le `deviceId` n'est qu'un champ du message
+signé `LOCKPAY1|{deviceId}|{coveredUntilDay}|{durationDays}`, PAS la clé. La prémisse « clé = deviceId »
+de l'option B est donc fausse.
+
+- **B refusé = régression** : clé = deviceId (public) ⇒ codes forgeables par quiconque connaît le
+  deviceId ⇒ verrou financier cassé.
+- **A = faux « nouveau contrat »** : le schéma est déjà secret-keyed ⇒ 0 changement
+  LockController/Provisioning/format config PROV1. Le coût « ~1–1,5 j » annoncé tombe.
+- **Verdict** : garder `device_secret` comme clé HMAC (statu quo) + minter SERVEUR au Direction Confirm,
+  livré via PROV1 à `ready` (comme le flux 2-scans existant). Le serveur DOIT détenir le secret pour
+  générer les codes dictés → « on-device only » impossible par construction.
+- **Anti-usurpation du polling** (le vrai besoin derrière « B ») = `claim_secret` DISTINCT du plan,
+  minté on-device au 1er announce. Deux secrets, deux rôles, séparation de domaine (déjà imposée par
+  `signContextHex`).
+- Impact app réel = ~0,5 j (announce sans pairCode + poll par deviceId), 0 côté signature.
+
+Intégré dans la note de cadrage §0bis : `side-session-notes/local_4e5059b1…/plan-backend-modele-B-1scan-install.md`.
+Transmis au parent (local_4e5059b1) pour consolidation avec le delta app et présentation à Anjl.
+Aucun code / migration / déploiement tant qu'Anjl n'a pas donné le go.
+
+## 2026-12-01 23:30 — Modèle B 1-scan : backend implémenté + testé (NON commité, NON déployé)
+
+GO Phase 3 reçu (Anjl via parent). Implémentation terminée, vérifiée en local, **rien commité ni déployé** (gate : commit à proposer à Anjl via parent avant tout `db:apply` / `functions deploy`).
+
+**Fichiers (NON commités) :**
+- NEW `supabase/migrations/20261201_003_lock_pay_enrollment_request.sql` — table `lock_pay.enrollment_request` (PK `device_id uuid`), index `(status, expires_at)`, RLS FORCE, `REVOKE ALL FROM PUBLIC, anon, authenticated` + `GRANT … TO service_role`. Idempotente. **NON appliquée.**
+- NEW `supabase/functions/_shared/lockPayEnrollmentRequest.ts` — cœur de décision pur (`planAnnounce`, `installSecretOk` (b), `isRateLimited` (c), `isValidClaimSecret`, `truncateOrNull`, `shortDeviceId`, TTL 24 h).
+- MOD `lockpay_announce/index.ts` — branche B `handleAnnounceModelB` + notif Direction (`LOCK_PAY_DIRECTION_CHAT_ID`, boutons `nav:lpb_attach`/`nav:lpb_reject`) ; modèle A inchangé.
+- MOD `lockpay_provision_status/index.ts` — polling par `deviceId` sur `enrollment_request` (announced→ready→consumed, expiry gardée) ; modèle A inchangé.
+- MOD `telegramLockPayEnroll.ts` — `screenEnrollAttach` (amorce le brouillon `model_b` au tap Direction), `actionEnrollReject`, branche `draft.model_b` dans `actionEnrollConfirm` (écrit PROV1 dans `enrollment_request`), `provisioningLine` couvre `model_b`.
+- MOD `telegramLockPay.ts` — flag `showPairPush` (env `LOCK_PAY_ENABLE_PAIR_PUSH=1`) masquant le bouton modèle A `lp_enroll_push` (handler conservé).
+- MOD `telegram-bot-entry/index.ts` — imports + wrappers + routage `lpb_attach`/`lpb_reject` (≥ RANK_DIRECTION) + `lockPayDeps.showPairPush`.
+- NEW `tests/lock-pay-enrollment-request.test.ts`, `tests/telegram-lockpay-enroll-modelb.test.ts` (gitignorés → `git add -f`).
+
+**Invariant respecté :** code offline HMAC = source de vérité ; FCM/heartbeat/annonce/modèle B = accélérateurs. Signature PROV1 **inchangée** (`device_secret` reste la clé HMAC, minté au Confirm, livré via PROV1 au `ready`). `claim_secret` séparé = anti-usurpation du polling. Anti-spam = socle (c) + secret install (b). `enroll_device` inchangé. Modèle A : zéro régression.
+
+**Preuve :** `npx vitest run` sur les 11 suites lock-pay → **160/160 vert** (dont 35 nouveaux : 20 cœur `enrollment_request`, pure logic ; 8 glue modèle B ; + non-régression modèle A). UTF-8 propre (aucun `Ã`/`â€`).
+
+**Ordre de déploiement (après go commit d'Anjl) :** migration `20261201_003` **d'abord** (`npm run db:apply`), puis `db:inventory` (vérifier RLS + grants), puis déploiement edges (`lockpay_announce`, `lockpay_provision_status`, `telegram-bot-entry`) ; env `LOCK_PAY_DIRECTION_CHAT_ID` requis (+ optionnels `LOCK_PAY_INSTALL_SECRET`, `LOCK_PAY_ENABLE_PAIR_PUSH`). À faire ensuite : E2E 1-scan sur téléphone réel + APK signé.
+
+## 2026-12-01 23:36 — Contrat edge modèle B figé + claim_secret vérifié au poll/ack (NON commité, NON déployé)
+
+Le contrat modèle B demandé par la session app a été figé, et un écart réel corrigé AVANT de le confirmer.
+
+**Écart trouvé + corrigé** : `lockpay_provision_status` n'appliquait l'anti-usurpation `claim_secret`
+qu'à l'annonce (`planAnnounce`). Au polling/ack (par deviceId), n'importe qui connaissant le deviceId
+pouvait lire la config (PROV1 + device_secret) ou acquitter. Désormais :
+- `_shared/lockPayEnrollmentRequest.ts` : nouvelle fonction pure `claimSecretMatches(stored, provided)`
+  (frontière distincte du secret d'install (b) ; `stored` vide → legacy, laisse passer ; sinon match strict trim).
+- `lockpay_provision_status/index.ts` : `StatusBody.claimSecret?`, ajout de `claim_secret` au `select`,
+  passage à `handleProvisionStatusModelB(..., claimSecret, ack)`, garde 403 `claim_secret_mismatch`
+  posée AVANT toute livraison de statut/config/ack (aucune fuite). Chemin modèle A (pairing) inchangé.
+- `tests/lock-pay-enrollment-request.test.ts` : 2 tests `claimSecretMatches`.
+
+**Contrat confirmé à la session app** (3 points) :
+1. announce SANS pairCode → crée une `enrollment_request` (clé deviceId), AUCUNE ligne `device` avant le Confirm Direction. OK.
+2. poll + ack incluent `claimSecret` (camelCase) dans le corps → c'est LE mécanisme anti-usurpation, désormais VÉRIFIÉ au poll/ack (403 si mismatch).
+3. `provision_status` par deviceId renvoie `status ∈ { announced | ready | expired | consumed | rejected }` (pas de `pending` : `announced` dès le départ). À `ready`, `config = LOCKPAY-PROV1|…` INCHANGÉ. L'app doit traiter `rejected` comme TERMINAL (arrêter le poll).
+
+**Preuve** : 162/162 vitest vert (11 suites lock-pay), UTF-8 propre sur les 2 fichiers touchés.
+
+**Toujours figé (go d'Anjl via parent requis)** : `npm run db:apply` 20261201_003, `db:inventory`, déploiement des edges, commit, push.
+
+## 2026-12-01 23:39 — App alignée sur le contrat edge : les 2 commits sont figés, en attente de l'accord groupé d'Anjl
+
+La session app Android (PR #1, branche feat/device-ui-immersive) confirme s'être alignée sur le contrat
+edge figé : cas `rejected` terminal ajouté (arrêt du polling), champ `claimSecret` déjà conforme au poll/ack.
+Son build `assembleDebug` EXIT 0, tests core verts, commit figé.
+
+État des deux côtés : **app + backend alignés et figés**. Rien n'est commité/poussé/déployé ni d'un côté
+ni de l'autre. Prochaine étape UNIQUE = accord groupé d'Anjl (décision du propriétaire), relayé par la
+session parent « xeption rapport ». Dès réception : backend d'abord migration 20261201_003 → db:inventory
+→ edges (LOCK_PAY_DIRECTION_CHAT_ID requis) → commit ; app commit sur feat/device-ui-immersive.
+
+## 2026-12-02 07:57 — GO Anjl reçu (relayé parent) ; db:apply bloqué par permission session
+
+- **GO d'Anjl** relayé par le parent (« GO commit + déploie »). Ordre convenu : migration `20261201_003` → `db:inventory` → edges (`lockpay_announce`, `lockpay_provision_status`, `telegram-bot-entry`) → commit + push `claude/lock-pay-backend-01b66c`.
+- **Préfixe `_003` confirmé unique** (001 fcm, 002 app_release, 003 enrollment_request).
+- **BLOCAGE** : `npm run db:apply -- supabase/migrations/20261201_003_...sql` refusé par le classifieur auto-mode de la session (action destructive = écriture prod). Aucune méthode de contournement : l'écriture prod exige l'approbation locale de l'utilisateur de cette session.
+- **État** : rien appliqué, rien déployé, rien commité. Code + tests (162/162) figés. Dès approbation → reprendre à `db:apply` puis la suite de l'ordre.

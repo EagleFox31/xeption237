@@ -94,6 +94,13 @@ interface EnrollDraft {
    * TLS) en plus du QR affiché. Absent → flux « 2 scans » classique (QR scanné à l'écran).
    */
   pair_code?: string;
+  /**
+   * Flux « modèle B » (1 scan = QR d'install app) : l'appareil s'est auto-annoncé et attend dans
+   * `lock_pay.enrollment_request` (clé = device_id). Présent → au confirm, le provisioning PROV1 est
+   * écrit sur cette file (status 'announced' → 'ready') ; le téléphone le récupère ensuite par polling
+   * (`lockpay_provision_status` par deviceId). Mutuellement exclusif avec `pair_code`.
+   */
+  model_b?: boolean;
 }
 
 /** TTL d'une session d'appairage : au-delà, le téléphone doit faire relancer l'appairage par le staff. */
@@ -278,6 +285,111 @@ export async function screenEnrollResume(staff: StaffMember, deps: EnrollDeps): 
   }
   const modelLine = draft.model ? `✅ Appareil appairé : <b>${deps.escapeHtml(draft.model)}</b>\n\n` : "";
   return promptScreen("customer_ref", `${modelLine}${REF_PROMPT}`, "ex. DOSSIER-204 ou 699123456");
+}
+
+// ── Flux « modèle B » (1 scan = QR d'install) : rattachement depuis la notif Direction ───────
+
+/**
+ * Format d'UUID attendu pour un device_id (route `nav:lpb_attach:{deviceId}` / `:lpb_reject:`).
+ * Garde-fou côté bot : évite une requête inutile si le callback_data est corrompu.
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Bouton « Rattacher / échéancier » de la notif « appareil non rattaché » (émise par `lockpay_announce`).
+ * L'appareil s'est auto-annoncé (modèle B) et attend dans `lock_pay.enrollment_request`. Le membre de
+ * la Direction qui tape ce bouton DEVIENT le propriétaire du brouillon : on l'amorce avec le device_id
+ * + le modèle issus de la file, marqué `model_b`, puis on (re)pose l'invite « référence client ».
+ *
+ * États : `announced` → OK (rattachement) ; `ready`/`consumed` → déjà traité ; sinon → file expirée/absente.
+ */
+export async function screenEnrollAttach(
+  staff: StaffMember,
+  deviceId: string,
+  deps: EnrollDeps,
+): Promise<Screen> {
+  if (!deps.supabase) return serviceUnavailable(deps);
+  const id = String(deviceId ?? "").trim();
+  if (!UUID_RE.test(id)) {
+    return {
+      text: "❌ Identifiant d'appareil invalide. Rouvrez la notification d'annonce.",
+      reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+    };
+  }
+
+  const { data: row, error } = await deps.supabase
+    .schema("lock_pay")
+    .from("enrollment_request")
+    .select("status, model, android_release, app_version")
+    .eq("device_id", id)
+    .maybeSingle();
+  if (error || !row) {
+    return {
+      text: "⏳ Cet appareil n'est plus en attente (file expirée ou introuvable). Demandez-lui de relancer l'app.",
+      reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+    };
+  }
+
+  const status = String(row.status);
+  if (status === "ready" || status === "consumed") {
+    return {
+      text: "✅ Cet appareil a déjà été rattaché et provisionné.",
+      reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+    };
+  }
+  if (status !== "announced") {
+    return {
+      text: "⏳ Cet appareil n'est plus en attente (file expirée ou refusée). Demandez-lui de relancer l'app.",
+      reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+    };
+  }
+
+  const model = typeof row.model === "string" && row.model.trim() ? row.model.trim() : undefined;
+  await saveDraft(deps, staff.telegram_user_id, "customer_ref", {
+    device_id: id,
+    model,
+    android_release: typeof row.android_release === "string" ? row.android_release : undefined,
+    app_version: typeof row.app_version === "string" ? row.app_version : undefined,
+    model_b: true,
+  });
+
+  const modelLine = model ? `✅ Appareil à rattacher : <b>${deps.escapeHtml(model)}</b>\n\n` : "";
+  return promptScreen("customer_ref", `${modelLine}${REF_PROMPT}`, "ex. DOSSIER-204 ou 699123456");
+}
+
+/**
+ * Bouton « Ignorer » de la notif « appareil non rattaché » : marque la file `rejected` (gardé sur
+ * `announced`). Idempotent et sans effet de bord sur un appareil déjà traité. Aucune donnée client ici.
+ */
+export async function actionEnrollReject(
+  staff: StaffMember,
+  deviceId: string,
+  deps: EnrollDeps,
+): Promise<Screen> {
+  if (!deps.supabase) return serviceUnavailable(deps);
+  const id = String(deviceId ?? "").trim();
+  if (!UUID_RE.test(id)) {
+    return {
+      text: "❌ Identifiant d'appareil invalide.",
+      reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+    };
+  }
+
+  try {
+    await deps.supabase
+      .schema("lock_pay")
+      .from("enrollment_request")
+      .update({ status: "rejected", config: null })
+      .eq("device_id", id)
+      .eq("status", "announced");
+  } catch (error) {
+    console.error("[lock_pay] enrollment_request reject failed", (error as Error)?.message);
+  }
+
+  return {
+    text: "🚫 Appareil ignoré. Il ne sera pas provisionné tant qu'il ne relance pas l'app.",
+    reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+  };
 }
 
 // ── Réponses texte (étapes 1→5) ──────────────────────────────────────────────
@@ -587,6 +699,24 @@ export async function actionEnrollConfirm(
     }
   }
 
+  // Flux « modèle B » (1 scan = QR d'install) : livrer le provisioning via la file `enrollment_request`
+  // (polling TLS par deviceId). Même principe que l'appairage : on écrit PROV1 sur la file (status 'ready')
+  // AVANT le QR, transition gardée sur status='announced'. Le deviceId de la file EST celui qu'`enroll_device`
+  // a matérialisé en `device.id` — on cible par `draft.device_id`. Best-effort : le QR reste le filet.
+  if (draft.model_b && draft.device_id) {
+    try {
+      const { error: reqErr } = await deps.supabase
+        .schema("lock_pay")
+        .from("enrollment_request")
+        .update({ status: "ready", config: payload, ready_at: new Date().toISOString() })
+        .eq("device_id", draft.device_id)
+        .eq("status", "announced");
+      if (reqErr) console.error("[lock_pay] enrollment_request ready update failed", reqErr.message);
+    } catch (error) {
+      console.error("[lock_pay] enrollment_request ready update threw", (error as Error)?.message);
+    }
+  }
+
   // Génère le QR (le payload — donc le secret — vit UNIQUEMENT dans les pixels de l'image).
   let bytes: Uint8Array;
   try {
@@ -605,7 +735,7 @@ export async function actionEnrollConfirm(
 
   const esc = deps.escapeHtml;
   // Push : le téléphone récupère son provisioning tout seul (polling) ; le QR reste un filet de secours.
-  const provisioningLine = draft.pair_code
+  const provisioningLine = (draft.pair_code || draft.model_b)
     ? "📲 <b>L'appareil se configure automatiquement</b> (il a récupéré son provisioning). " +
       "Un QR de secours est affiché ci-dessus si besoin de le scanner manuellement."
     : "📷 <b>QR de provisioning ci-dessus</b> : faites-le scanner par l'app sur l'appareil. " +

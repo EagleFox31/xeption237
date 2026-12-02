@@ -1081,3 +1081,13 @@ Dans `supabase/functions/_shared/telegramLockPay.ts`, les 2 titres d'écran
 branche liste non vide ~200). Complète les 2 retouches déjà notées (bouton « Enrôler » sans « (2 scans) »
 et menu « Lock-Pay (blocage/déblocage) »). Anjl veut « blocage/déblocage » partout. UTF-8 vérifié (0 mojibake).
 Non commité, non poussé.
+
+## 2026-12-02 11:10 — Reprise : retouches libellé commitées, push HELD
+
+- **État** : working tree propre. **5 commits locaux non poussés** sur `claude/lock-pay-backend-01b66c`
+  (PR #76) : `acc969a` dispatch Notify (flag), `39c88a7` + `a59c121` cutover/test, `1a90388` wording
+  (menu + 2 titres « Blocage/Déblocage », bouton « Enrôler » sans « (2 scans) »), `4f2c0e6` passation.
+- **Verrou** : PUSH HELD — pousser les 5 d'un coup UNIQUEMENT après l'OK explicite d'Anjl post-E2E.
+- **Prochaine étape** : sur OK Anjl → `git push`. E2E : le DM Rattacher s'obtient via « 📲 Télécharger
+  l'app » (QR d'install → ouvrir app → auto-annonce modèle B), PAS via « Enrôler » (voie 2 scans).
+  Pré-requis DM : build modèle B + directeur rang≥2 lié/consentant.

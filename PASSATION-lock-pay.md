@@ -1091,3 +1091,10 @@ Non commité, non poussé.
 - **Prochaine étape** : sur OK Anjl → `git push`. E2E : le DM Rattacher s'obtient via « 📲 Télécharger
   l'app » (QR d'install → ouvrir app → auto-annonce modèle B), PAS via « Enrôler » (voie 2 scans).
   Pré-requis DM : build modèle B + directeur rang≥2 lié/consentant.
+
+## 2026-12-02 11:14 — Déploiement telegram-bot-entry (wording visible pour l'E2E Anjl)
+
+- Redéployé `telegram-bot-entry` (`--no-verify-jwt --use-api --workdir .`) pour rendre visible le
+  wording « Blocage/Déblocage » (menu + 2 titres). Embarque aussi le code router prépa Notify (flag off côté router).
+- **À faire par Anjl** : relancer `/start` dans le bot → le menu affiche « 🔒 Lock-Pay (blocage/déblocage) ».
+- **Git** : 6 commits locaux TOUJOURS non poussés (déploiement edge ≠ push git). Push HELD jusqu'à l'OK global post-E2E.

@@ -1115,3 +1115,23 @@ Non commité, non poussé.
 - Verrou : upload sur VPS/sync.flux = modif infra → accord explicite Anjl requis. Backend n'a pas l'APK ; il ne fait que servir l'URL (LOCK_PAY_APK_URL).
 - Ambiguïté à lever avec Anjl : « maquettes validées » = écrans auto-enrôlement Modèle B (livrés), ou refonte UI immersive distincte ? 
 - Prochaine étape : Anjl autorise l'upload (puis la session android donne la commande / transmet l'APK), OU précise quelle build servir.
+
+## 2026-12-03 08:14 — APK v0.2.0 : écrans d'enrôlement refondus (session android), upload sync.flux toujours en attente
+
+État : la session android (local_496d7134, PR #1) a appliqué la refonte immersive (halo or, gold
+sur noir) aux **6 écrans d'enrôlement** (Pairing, Provisioning, DeviceIdentity, QrScan, Permissions,
+Consent) — c'est exactement ce qu'Anjl réclamait (« ce ne sont pas les maquettes validées »,
+écrans d'enrôlement restés sobres). Build `assembleDebug` EXIT 0, `versionName 0.2.0 / versionCode 3`,
+APK à `android/app/build/outputs/apk/debug/app-debug.apk` (sha256 `e5975d1…`, 30 749 878 o).
+
+Verrous (inchangés côté backend) :
+- **Upload sync.flux NON FAIT** : servir cet APK v0.2.0 à `https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk`
+  est un changement d'infra → exige l'accord EXPLICITE d'Anjl. Tant que l'upload n'est pas fait, le QR
+  du bot continue de servir l'ancien build Model A.
+- **Push backend TOUJOURS EN ATTENTE** : commits locaux groupés (parse_mode `04f323a` + commits
+  PASSATION), poussés en un bloc seulement sur OK explicite d'Anjl post-E2E.
+
+Prochaine étape (backend) : AUCUNE sans décision d'Anjl. Si l'APK v0.2.0 est uploadé à une URL
+différente du défaut, poser env `LOCK_PAY_APK_URL` (pas de redéploiement de code). Sinon, rien à faire :
+le défaut pointe déjà sur la bonne URL sync.flux, c'est le FICHIER à cette URL qui doit être remplacé
+(côté infra/android, pas backend).

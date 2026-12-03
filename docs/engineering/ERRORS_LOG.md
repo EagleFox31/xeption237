@@ -966,3 +966,11 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
 - **Résolution** : Worker avec fichiers statiques (`wrangler.jsonc`, `cloudflare/worker.js`) : fichiers servis d'abord, code exécuté seulement sans fichier. Parité testée (`tests/cloudflare-miniapp-proxy.test.ts`).
 - **Prévention** : `docs/engineering/HEBERGEMENT.md` documente la parité Vercel/Cloudflare ; tout portage d'hébergement se teste en local (`wrangler dev`) sur `/`, une page pré-rendue, un asset, un asset absent et une route SPA avant déploiement.
 - **Leçon** : l'ordre de précédence règles/fichiers diffère d'un hébergeur à l'autre ; le vérifier dans la doc et en local, jamais par analogie.
+
+## 2026-11-28 — Lock-Pay : recherche hors ligne du code balayait tout l'axe du temps (timeout test)
+
+- **Symptôme** : `findValidUnlockCode` faisait timeout (>5 s) dans Vitest sur le cas « couvre les durées autorisées par défaut ».
+- **Cause racine** : borne basse de balayage `Math.min(0, lastCoveredUntilDay + 1)` = 0 pour un appareil neuf → ~20 000 jours × 3 durées ≈ 61 000 HMAC calculés par appel.
+- **Résolution** : fenêtre bornée autour de `nowDay` (`scanLowerBound = nowDay - maxDuration - slackDays`, `upperBound = nowDay + maxDuration + slackDays`). Hors fenêtre → `no_match`. Coût constant (≈ (2·maxDuration+2·slack)·|durées| HMAC).
+- **Prévention** : une recherche par force brute sur une dérivation cryptographique doit toujours être bornée par une fenêtre relative à l'instant courant, jamais à partir d'une constante absolue. Test de non-régression inclus (`tests/lock-pay-code.test.ts`).
+- **Leçon** : la validation hors ligne reproduit le calcul serveur sur une petite fenêtre temporelle ; l'anti-rejeu/expiration filtrent dans cette fenêtre, ils ne la dimensionnent pas.

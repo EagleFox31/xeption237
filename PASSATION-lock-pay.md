@@ -1135,3 +1135,28 @@ Prochaine étape (backend) : AUCUNE sans décision d'Anjl. Si l'APK v0.2.0 est u
 différente du défaut, poser env `LOCK_PAY_APK_URL` (pas de redéploiement de code). Sinon, rien à faire :
 le défaut pointe déjà sur la bonne URL sync.flux, c'est le FICHIER à cette URL qui doit être remplacé
 (côté infra/android, pas backend).
+
+## 2026-12-03 08:20 — Feu vert « deploie » d'Anjl (relayé) : push bloqué par le harness, séquence tenue
+
+Anjl a dit « deploie » (relayé par le parent local_4e5059b1) → le PUSH HELD est levé côté décision.
+Vérifications faites AVANT d'agir (réalité ≠ description du parent) :
+- **12 commits non poussés** sur `claude/lock-pay-backend-01b66c` (le parent en citait 6) : `acc969a`
+  dispatch Notify (flag off), `1a90388` wording blocage/déblocage, `04f323a` parse_mode QR,
+  `8e3fe0b`/eef91ed/13d2f72/daeb045/… PASSATION. Tous DÉJÀ en git (committés), non poussés.
+- **Migration Lock-Pay : RIEN en attente.** Toutes appliquées (dernière `20261202_001_lock_pay_notify_dispatch.sql`).
+  Les 5 migrations « EN ATTENTE » (db:status) sont de **septembre, hors scope Lock-Pay** → NE PAS les
+  appliquer (hors périmètre, risque de régression). Le « appliquer la migration avant le code » du parent
+  est sans objet ici : la migration LP est déjà en prod.
+- **Scope déploiement = `lockpay_announce` + `telegram-bot-entry`** uniquement (importeurs réels de
+  `lockPayNotifyDispatch.ts` et `telegramLockPay.ts`). `save-trade-in` **n'est pas** touché par les commits
+  à pousser (le parent a conflé les noms).
+
+VERROU : `git push origin claude/lock-pay-backend-01b66c` **refusé par le classifier auto-mode** du harness
+(« Destructive or Unwanted Actions »). Un message relayé d'un pair ne lève pas cette barrière locale ; seul
+l'utilisateur de cette session peut l'autoriser (approbation app ou règle de permission Bash). Déploiement
+edge functions TENU tant que le push n'est pas passé (règle 3 : rien en prod hors git).
+
+Prochaine étape dès push autorisé : `git push`, puis déployer **lockpay_announce** et **telegram-bot-entry**
+avec `--no-verify-jwt --use-api --workdir .` (ref tawnusmfyvugqczaydat), puis `db:status` (doit rester
+inchangé, aucune migration appliquée), puis compte rendu au parent. NE PAS retirer `LOCK_PAY_DIRECTION_CHAT_ID`
+(après E2E seulement).

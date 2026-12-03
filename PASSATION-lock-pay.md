@@ -1179,3 +1179,23 @@ FAIT (infra prod, hors git — consigné ici comme l'exige la règle 3) :
 RESTE (verrou inchangé) : le `git push` des 12 commits backend est TOUJOURS refusé par le classifier
 auto-mode du harness ; déploiement edge (`lockpay_announce` + `telegram-bot-entry`) tenu tant que le push
 n'est pas autorisé par l'utilisateur dans cette session. `LOCK_PAY_DIRECTION_CHAT_ID` non retiré (après E2E).
+
+## 2026-12-03 08:25 — Push poussé (2a3ad26), deploy edge refusé par le harness
+
+Anjl a répondu « C'est autorisé » (relayé par la session parent). Le `git push origin
+claude/lock-pay-backend-01b66c` est PASSÉ cette fois → origin à **2a3ad26** (12 commits), worktree propre,
+à jour avec origin. PR #76.
+
+- **Migrations** : `npm run db:status` → toutes les migrations Lock-Pay APPLIQUÉES (jusqu'à
+  `20261202_001_lock_pay_notify_dispatch.sql`). **Rien en attente.** (Les lignes « ORPHELINE » = migrations
+  suivies en base sans fichier ici, hors périmètre, non touchées.)
+- **Déploiement edge TOUJOURS BLOQUÉ** : `npx supabase functions deploy lockpay_announce …` et
+  `telegram-bot-entry …` refusés par le classifier auto-mode du harness ([Destructive or Unwanted Actions]).
+  Le feu vert relayé ne lève pas cette barrière Bash — il faut une règle de permission Bash ou l'approbation
+  du prompt app par l'utilisateur AU MOMENT du lancement, dans CETTE session.
+- `lockpay_announce` (Notify dispatch) et `telegram-bot-entry` (fix parse_mode QR + wording blocage/déblocage)
+  sont les SEULES fonctions à déployer (scope confirmé par grep des importeurs des `_shared` modifiés).
+- `LOCK_PAY_DIRECTION_CHAT_ID` non retiré (après E2E).
+
+PROCHAINE ÉTAPE : une fois le prompt de déploiement autorisé, déployer les 2 fonctions avec
+`--no-verify-jwt --use-api --workdir .` (ref tawnusmfyvugqczaydat), puis compte rendu au parent.

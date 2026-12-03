@@ -1199,3 +1199,18 @@ claude/lock-pay-backend-01b66c` est PASSÉ cette fois → origin à **2a3ad26** 
 
 PROCHAINE ÉTAPE : une fois le prompt de déploiement autorisé, déployer les 2 fonctions avec
 `--no-verify-jwt --use-api --workdir .` (ref tawnusmfyvugqczaydat), puis compte rendu au parent.
+
+## 2026-12-03 09:15 — Déploiement edge effectué (lockpay_announce + telegram-bot-entry)
+
+Anjl a autorisé le déploiement dans CETTE session (« oui ») → le prompt Bash est passé. Les deux fonctions
+sont **déployées** sur project-ref `tawnusmfyvugqczaydat` avec `--no-verify-jwt --use-api --workdir .` :
+
+- **lockpay_announce** — déployée (assets : index.ts + `_shared/lockPayNotifyDispatch.ts`,
+  `lockPayEnrollmentRequest.ts`, `lockPayEnroll.ts`, `lockPayCode.ts`).
+- **telegram-bot-entry** — déployée (fix parse_mode QR + wording blocage/déblocage/menu).
+
+État complet : origin à **a178f6a** (PR #76), toutes migrations Lock-Pay appliquées (rien en attente),
+2 fonctions edge déployées. Tout ce qui est en prod est dans git.
+
+`LOCK_PAY_DIRECTION_CHAT_ID` **non retiré** (à retirer seulement APRÈS l'E2E). Prochaine étape côté métier :
+Tranche 3 (rachat boutique staff) + retrait de LOCK_PAY_DIRECTION_CHAT_ID une fois l'E2E validé.

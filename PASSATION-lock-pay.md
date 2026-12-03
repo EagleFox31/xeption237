@@ -1160,3 +1160,22 @@ Prochaine étape dès push autorisé : `git push`, puis déployer **lockpay_anno
 avec `--no-verify-jwt --use-api --workdir .` (ref tawnusmfyvugqczaydat), puis `db:status` (doit rester
 inchangé, aucune migration appliquée), puis compte rendu au parent. NE PAS retirer `LOCK_PAY_DIRECTION_CHAT_ID`
 (après E2E seulement).
+
+## 2026-12-03 08:21 — APK v0.2.0 UPLOADÉ sur sync.flux (accord explicite Anjl « Oui, upload »)
+
+FAIT (infra prod, hors git — consigné ici comme l'exige la règle 3) :
+- Source : `C:\Users\lawry\Documents\Projets\lock-pay\android\app\build\outputs\apk\debug\app-debug.apk`
+  (v0.2.0, 30 749 878 o, sha256 `e5975d114af2c76073d25bebfde5876ec79f4399dc3a1ec6312ee4a07a7f7673`).
+- Cible : VPS 15.235.90.215, Caddy `handle_path /releases/*` → `root /srv/flux-releases` → fichier
+  `/srv/flux-releases/lockpay/lockpay-debug.apk`. (`request_body max_size 1MB` = limite d'upload du relais,
+  n'affecte PAS le download du fichier servi.)
+- Procédé idempotent : scp vers `.new-20261203082006`, vérif sha256 côté serveur == attendu, backup de
+  l'ancien (`lockpay-debug.apk.bak-20261203082006`, ex-`d2e8bcbe…`, 31 959 656 o), `mv` en place, sidecar
+  `lockpay-debug.apk.sha256` mis à jour. Dossier writable par `ubuntu` (pas de sudo), Caddy non touché.
+- Vérif HTTPS bout en bout : `https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk` sert
+  Content-Length 30 749 878, Content-Type `application/vnd.android.package-archive`, sha256 `e5975d1…`,
+  sidecar idem. → Le QR du bot distribue maintenant le v0.2.0 (refonte immersive 6 écrans d'enrôlement).
+
+RESTE (verrou inchangé) : le `git push` des 12 commits backend est TOUJOURS refusé par le classifier
+auto-mode du harness ; déploiement edge (`lockpay_announce` + `telegram-bot-entry`) tenu tant que le push
+n'est pas autorisé par l'utilisateur dans cette session. `LOCK_PAY_DIRECTION_CHAT_ID` non retiré (après E2E).

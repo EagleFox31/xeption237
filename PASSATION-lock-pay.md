@@ -1313,3 +1313,13 @@ Le chemin AUTO (app_release v9 + APK release par défaut) reste live et conforme
 **Prochaine étape** : sur choix (B), écrire un commit qui retire le bloc rescan (bloc identity +
 findKnownDevice/deviceStatusLabel/screenDeviceAlreadyEnrolled + son test) puis redéployer
 telegram-bot-entry (flags projet). Sur (A), rien à faire côté code. Push du lot sur feu vert.
+
+## 2026-12-04 14:38 — Verrou levé : décision (A) GARDER la branche bot-rescan
+
+Anjl a tranché : **(A) garder** la branche bot-rescan déployée — pas de retrait, pas de
+redéploiement. Chemin AUTO (app_release v9 + APK release par défaut) reste live tel quel.
+Aucune action prod supplémentaire.
+
+Commits **d7acb98** + **de228ae** restent LOCAUX : **NE PAS pousser** la branche tant qu'Anjl
+ne le demande pas explicitement (sa décision « Garder » porte sur la branche rescan, pas sur un
+push). État : lot backend terminé, committé, en attente d'une demande de push. Rien d'autre à faire.

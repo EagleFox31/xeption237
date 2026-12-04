@@ -1296,3 +1296,20 @@ enrôlé ne relance plus l'enrôlement mais propose la mise à jour. Transition 
 désinstallation manuelle unique (signatures différentes), pré-prod, aucun client réel concerné.
 
 **Reste** : commit + push (feu vert user requis) ; tranche 3 Smart Troc (rachat boutique staff) hors scope.
+
+## 2026-12-04 14:37 — Commit du lot + verrou reconciliation AUTO-only
+
+Lot (b)+(c) COMMITÉ : **d7acb98** sur `claude/lock-pay-backend-01b66c` (migration 20261204_001,
+lockPayApp, telegramLockPayEnroll, test — plus l'entrée PASSATION 14:30). Non poussé.
+
+**VERROU en attente d'Anjl** : la session parente a précisé après coup « feu vert AUTO (heartbeat)
+UNIQUEMENT, pas la branche bot-rescan pour l'instant » — or cette branche était déjà codée ET
+déployée dans telegram-bot-entry (sous le feu vert antérieur « Oui, enchaîner »). Question remontée
+au parent, choix attendu :
+- (A) garder la branche rescan (inoffensive, UX) ;
+- (B) la retirer du code + REDÉPLOYER telegram-bot-entry sans elle (action prod). Recommandé.
+Le chemin AUTO (app_release v9 + APK release par défaut) reste live et conforme dans les deux cas.
+
+**Prochaine étape** : sur choix (B), écrire un commit qui retire le bloc rescan (bloc identity +
+findKnownDevice/deviceStatusLabel/screenDeviceAlreadyEnrolled + son test) puis redéployer
+telegram-bot-entry (flags projet). Sur (A), rien à faire côté code. Push du lot sur feu vert.

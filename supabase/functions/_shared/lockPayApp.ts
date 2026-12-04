@@ -12,11 +12,12 @@
 /**
  * URL stable, publique, HTTPS de l'APK Lock-Pay.
  *
- * ⚠️ Build DEBUG (clé debug Android) pour l'instant — à remplacer par l'APK release signé à la MÊME
- * URL pour de vrais clients. Pour changer d'URL sans redéploiement, poser l'env `LOCK_PAY_APK_URL`.
+ * Build RELEASE signé 0.2.6 (versionCode 9) — aligné sur la release active `lock_pay.app_release`
+ * annoncée par `device_heartbeat`. Transition depuis un ancien build DEBUG = désinstallation manuelle
+ * unique (signatures différentes), pré-prod. Pour changer d'URL sans redéploiement : env `LOCK_PAY_APK_URL`.
  */
 export const LOCK_PAY_APK_URL_DEFAULT =
-  "https://sync.flux.trigenys.com/releases/lockpay/lockpay-debug.apk";
+  "https://sync.flux.trigenys.com/releases/lockpay/lockpay-release.apk";
 
 /** Callback inline du bouton « Télécharger l'app » (routé dans telegram-bot-entry). */
 export const LOCK_PAY_APP_DOWNLOAD_CB = "nav:lp_app";

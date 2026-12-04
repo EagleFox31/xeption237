@@ -1214,3 +1214,85 @@ sont **déployées** sur project-ref `tawnusmfyvugqczaydat` avec `--no-verify-jw
 
 `LOCK_PAY_DIRECTION_CHAT_ID` **non retiré** (à retirer seulement APRÈS l'E2E). Prochaine étape côté métier :
 Tranche 3 (rachat boutique staff) + retrait de LOCK_PAY_DIRECTION_CHAT_ID une fois l'E2E validé.
+
+## 2026-12-04 14:12 — Faisabilité « rescan QR → appareil connu → mise à jour app » (lecture seule)
+
+Étude demandée par le parent (Anjl). RIEN déployé/migré/mergé.
+
+- **Ce que pousse le rescan QR aujourd'hui** : config/état d'enrôlement seulement, pas d'APK.
+  - QR `LOCKPAY-DEVID1|…` (affiché par le tel, scanné par l'opérateur) → pré-remplit deviceId+modèle,
+    lance un enrôlement neuf → edge `enroll_device` → QR de provisioning PROV1. Pas de branche
+    « déjà enrôlé » (re-scan réécrirait l'appareil).
+  - QR « Télécharger l'app » (`nav:lp_app`, `lockPayApp.ts`) = seul porteur d'APK (URL publique stable
+    sync.flux), bouton manuel séparé, pas déclenché par un rescan.
+- **Identifiant stable** : `lock_pay.device.id` (uuid) = deviceId généré/persisté par le tel, repris
+  verbatim et signé dans le HMAC. IMEI = snapshot optionnel nullable. Table device a déjà
+  `installed_version_code` + `last_heartbeat_at`.
+- **Faisabilité élevée** :
+  - Chemin DÉJÀ construit (sans rescan) : `lock_pay.app_release` (version_code + download_url https +
+    is_active) + heartbeat `device_heartbeat` → l'app se met à jour seule (UpdatePolicy). Table vide →
+    no-op. Diffuser 0.2.6 = insérer/activer une ligne app_release sur l'URL sync.flux.
+  - Branche bot-rescan demandée : après `parseDeviceIdentity`, lookup device par deviceId ; si existe →
+    écran « mettre à jour » qui poste le QR d'install (réutilise `lockPayApp.ts`/`qrPngBytes`). Additif,
+    AUCUNE migration.
+- **Prérequis app (lock-pay-android)** : signature STABLE pour installer par-dessus l'ancien build sans
+  désinstaller (build actuel en clé debug).
+
+Attente du feu vert Anjl pour chiffrer/implémenter le lot (branche bot + seed `app_release`).
+
+## 2026-12-04 14:15 — Prérequis app « signature stable » levé (APK release 0.2.6)
+
+La session lock-pay-android (PR #1, commit 790a430) a trouvé la cause de la MAJ impossible :
+on livrait des APK **debug** (clé propre à la machine). Elle a produit l'**APK RELEASE 0.2.6
+signé** avec le keystore release fixe (hors dépôt, gitignoré ; sha256 4c56e576…) et ajouté
+`docs/engineering/signing-and-updates.md`. Le prérequis que j'avais signalé dans l'étude de
+faisabilité (signature stable → installation par-dessus l'ancien build) est donc **levé côté app**.
+
+⚠️ Transition unique : une **dernière désinstallation** est requise pour passer debug→release
+(la signature change une seule fois). Ensuite les MAJ 0.2.6→suivantes passent sans désinstaller.
+
+**Reste côté backend (toujours en attente du feu vert Anjl, rien fait)** :
+- remplacer l'APK servi sur sync.flux (`LOCK_PAY_APK_URL_DEFAULT`) par le release 0.2.6 (infra, accord explicite) ;
+- optionnel : seed/activation d'une ligne `lock_pay.app_release` sur l'URL sync.flux → self-update du parc via heartbeat ;
+- optionnel : branche bot « device connu → mise à jour » dans `telegramLockPayEnroll.ts` (additif, sans migration).
+
+## 2026-12-04 14:30 — Batch (b)+(c) livré : app_release release v9 + branche bot « device connu → MàJ »
+
+Feu vert Anjl (« Oui, enchaîner ») → batch (a) APK, (b) seed app_release, (c) branche bot.
+
+**(b) Seed/activation `lock_pay.app_release` — FAIT.**
+- Introspection READ-ONLY prod avant écriture : la table contenait DÉJÀ une ligne ACTIVE
+  `version_code=2` → `lockpay-debug.apk` (créée à la main le 01/12, aucun fichier de migration).
+- Migration `supabase/migrations/20261204_001_lock_pay_app_release_seed_release.sql` (RAIDER
+  Retroactive, idempotente) : désactive toute release active < 9, publie la release 0.2.6
+  (`version_code=9` → `https://sync.flux.trigenys.com/releases/lockpay/lockpay-release.apk`,
+  sha256=4c56e576…, 29027366 o). Appliquée via `npm run db:apply` (Postgres direct) → `db:status`
+  = ✓ APPLIQUÉE. Vérifié : v9 active/release, v2 inactive/debug.
+- `device_heartbeat` lit cette ligne en direct (release active la + élevée) → sert désormais
+  `target_version_code=9` + URL release. AUCUN redéploiement de heartbeat nécessaire.
+
+**(c) Branche bot « device connu → mise à jour » — FAIT.**
+- `telegramLockPayEnroll.ts`, étape `identity` : après parse du QR DEVID1, lookup `lock_pay.device`
+  par deviceId. Si l'appareil est DÉJÀ enrôlé → suppression du brouillon + écran « déjà enrôlé »
+  (libellé de statut neutre) avec bouton `nav:lp_app` (QR de l'APK release) ; pas de ré-enrôlement.
+  Helpers ajoutés : `findKnownDevice` (read-only), `deviceStatusLabel`, `screenDeviceAlreadyEnrolled`.
+- `lockPayApp.ts` : `LOCK_PAY_APK_URL_DEFAULT` basculé `lockpay-debug.apk` → `lockpay-release.apk`
+  (aligné sur app_release v9 ; surchargable par l'env `LOCK_PAY_APK_URL`).
+- Tests : `tests/telegram-lockpay-enroll.test.ts` — fake Supabase rendu table-aware (device vs
+  enroll_draft) + cas « re-scan appareil déjà enrôlé → écran MàJ ». `npx vitest run` des 3 suites
+  lock-pay touchées = 25/25 OK. UTF-8 propre (aucun mojibake au diff).
+
+**Déployé en prod, NON commité (à committer — git add -f pour la migration non suivie par git) :**
+- Edge `telegram-bot-entry` redéployée (flags projet, `--no-verify-jwt --use-api`) → embarque
+  `telegramLockPayEnroll.ts` + `lockPayApp.ts` modifiés.
+- Fichiers à committer : `supabase/migrations/20261204_001_lock_pay_app_release_seed_release.sql`
+  (nouveau, untracked), `supabase/functions/_shared/lockPayApp.ts`,
+  `supabase/functions/_shared/telegramLockPayEnroll.ts`, `tests/telegram-lockpay-enroll.test.ts`
+  (gitignoré → `git add -f`), ce `PASSATION-lock-pay.md`.
+
+**Changement de comportement par défaut (annoncé)** : le bouton « Télécharger l'app » et le QR
+d'install servent maintenant l'APK RELEASE signé (plus le debug) ; re-scanner un appareil déjà
+enrôlé ne relance plus l'enrôlement mais propose la mise à jour. Transition debug→release =
+désinstallation manuelle unique (signatures différentes), pré-prod, aucun client réel concerné.
+
+**Reste** : commit + push (feu vert user requis) ; tranche 3 Smart Troc (rachat boutique staff) hors scope.

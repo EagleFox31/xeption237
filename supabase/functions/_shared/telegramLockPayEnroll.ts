@@ -17,6 +17,7 @@
  * pure (validation, répartition, payload) vit dans `./lockPayEnroll.ts` (importable par Vitest).
  */
 import { qrPngBytes } from "./lockPayQr.ts";
+import { LOCK_PAY_APP_DOWNLOAD_CB } from "./lockPayApp.ts";
 import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from "./lockPayCode.ts";
 import type { InlineButton, Screen, StaffMember } from "./telegramCashScreens.ts";
 import { formatXaf, maskImei } from "./telegramLockPay.ts";
@@ -392,6 +393,81 @@ export async function actionEnrollReject(
   };
 }
 
+// ── Device déjà enrôlé : re-scan → mise à jour de l'app (pas de ré-enrôlement) ──────────────
+
+/** Statut d'un appareil déjà présent dans `lock_pay.device` (sous-ensemble utile au bot). */
+export interface KnownDevice {
+  status: string;
+}
+
+/**
+ * Cherche un appareil DÉJÀ enrôlé par son deviceId (= `lock_pay.device.id`, UUID repris verbatim).
+ * `null` si absent (ou id non-UUID, ou erreur réseau) → l'appelant poursuit l'enrôlement normal.
+ * Lecture seule, service_role ; ne touche à aucun secret.
+ */
+async function findKnownDevice(deps: EnrollDeps, deviceId: string): Promise<KnownDevice | null> {
+  const id = String(deviceId ?? "").trim();
+  if (!UUID_RE.test(id)) return null;
+  try {
+    const { data, error } = await deps.supabase
+      .schema("lock_pay")
+      .from("device")
+      .select("status")
+      .eq("id", id)
+      .maybeSingle();
+    if (error || !data) return null;
+    return { status: String(data.status ?? "") };
+  } catch (error) {
+    console.error("[lock_pay] device lookup failed", (error as Error)?.message);
+    return null;
+  }
+}
+
+/** Libellé court et neutre du statut d'un appareil connu (jamais de donnée client). */
+function deviceStatusLabel(status: string): string {
+  switch (status) {
+    case "active":
+      return "verrouillage actif (échéancier en cours)";
+    case "settled":
+      return "dossier soldé (appareil libéré)";
+    case "pending":
+      return "en attente de provisioning";
+    default:
+      return status ? `statut « ${status} »` : "déjà enrôlé";
+  }
+}
+
+/**
+ * Écran « appareil déjà enrôlé » : on refuse un second enrôlement du même deviceId et on oriente vers
+ * la MISE À JOUR de l'app. La MàJ est portée par `device_heartbeat` (cible = release active) ; le bouton
+ * « Télécharger l'app » (routeur `nav:lp_app`, QR de l'APK release) couvre la réinstallation manuelle
+ * requise lors d'une transition de signature (debug → release).
+ */
+function screenDeviceAlreadyEnrolled(
+  identity: { model?: string },
+  known: KnownDevice,
+  deps: EnrollDeps,
+): Screen {
+  const modelLine = identity.model
+    ? `📱 Appareil : <b>${deps.escapeHtml(identity.model)}</b>\n`
+    : "";
+  return {
+    text:
+      "ℹ️ <b>Cet appareil est déjà enrôlé</b>\n\n" +
+      modelLine +
+      `État : ${deviceStatusLabel(known.status)}.\n\n` +
+      "Pas de ré-enrôlement nécessaire. Pour <b>mettre à jour l'app</b>, faites réinstaller la dernière " +
+      "version via le QR ci-dessous (la mise à jour se propage aussi automatiquement à l'ouverture de l'app).",
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "📲 Télécharger / mettre à jour l'app", callback_data: LOCK_PAY_APP_DOWNLOAD_CB }],
+        [lpBack],
+        deps.homeRow,
+      ],
+    },
+  };
+}
+
 // ── Réponses texte (étapes 1→5) ──────────────────────────────────────────────
 
 /** Traite une réponse texte pour l'étape `step`, persiste, et renvoie l'écran suivant. */
@@ -429,6 +505,14 @@ export async function handleEnrollReply(
             "Réessayez, ou tapez <b>-</b> pour saisir à la main.",
           "Collez LOCKPAY-DEVID1|… ou -",
         );
+      }
+      // Device DÉJÀ enrôlé (re-scan d'un appareil connu) → ne pas ré-enrôler : proposer la mise à jour
+      // de l'app (réinstallation via le QR release). La MàJ in-app passe par device_heartbeat ;
+      // le staff n'a plus qu'à faire réinstaller l'APK release en cas de transition de signature.
+      const known = await findKnownDevice(deps, identity.deviceId);
+      if (known) {
+        await deleteDraft(deps, staff.telegram_user_id);
+        return screenDeviceAlreadyEnrolled(identity, known, deps);
       }
       // deviceId repris VERBATIM : il est signé dans le HMAC des codes de déblocage (jamais reforgé).
       draft.device_id = identity.deviceId;

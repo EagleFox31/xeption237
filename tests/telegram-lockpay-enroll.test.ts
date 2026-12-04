@@ -41,16 +41,30 @@ const escapeHtml = (v: string) =>
   v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /**
- * Fake Supabase pour `lock_pay.enroll_draft` : un unique brouillon en mémoire.
- * Couvre select+eq+maybeSingle (load), upsert (save), delete+eq (delete).
+ * Fake Supabase, routé par table :
+ *  - `enroll_draft` : un unique brouillon en mémoire (load/save/delete).
+ *  - `device` : table d'appareils déjà enrôlés (défaut = aucun → l'enrôlement se poursuit normalement).
+ * Couvre select+eq+maybeSingle, upsert, delete+eq.
  */
-function makeDraftDb(initial?: { step?: string; draft?: Record<string, unknown> }) {
-  const store: { step: string | null; draft: Record<string, unknown> | null } = {
+function makeDraftDb(initial?: {
+  step?: string;
+  draft?: Record<string, unknown>;
+  /** Appareils déjà enrôlés, indexés par device_id (= lock_pay.device.id). */
+  devices?: Record<string, { status: string }>;
+}) {
+  const store: {
+    step: string | null;
+    draft: Record<string, unknown> | null;
+    devices: Record<string, { status: string }>;
+    deleted: boolean;
+  } = {
     step: initial?.step ?? null,
     draft: initial?.draft ?? null,
+    devices: initial?.devices ?? {},
+    deleted: false,
   };
 
-  function builder() {
+  function draftBuilder() {
     const b: Record<string, unknown> = {};
     b.select = () => b;
     b.eq = () => b;
@@ -61,11 +75,37 @@ function makeDraftDb(initial?: { step?: string; draft?: Record<string, unknown> 
       store.draft = row.draft;
       return Promise.resolve({ error: null });
     };
-    b.delete = () => ({ eq: () => Promise.resolve({ error: null }) });
+    b.delete = () => ({
+      eq: () => {
+        store.deleted = true;
+        store.draft = null;
+        store.step = null;
+        return Promise.resolve({ error: null });
+      },
+    });
     return b;
   }
 
-  const supabase = { schema: () => ({ from: () => builder() }) };
+  function deviceBuilder() {
+    let lookupId = "";
+    const b: Record<string, unknown> = {};
+    b.select = () => b;
+    b.eq = (_col: string, val: string) => {
+      lookupId = val;
+      return b;
+    };
+    b.maybeSingle = () => {
+      const dev = store.devices[lookupId];
+      return Promise.resolve({ data: dev ? { status: dev.status } : null, error: null });
+    };
+    return b;
+  }
+
+  const supabase = {
+    schema: () => ({
+      from: (table: string) => (table === "device" ? deviceBuilder() : draftBuilder()),
+    }),
+  };
   return { supabase, store };
 }
 
@@ -135,6 +175,24 @@ describe("handleEnrollReply — étape identity", () => {
     expect(store.step).toBe("identity");
     expect(screen.text).toContain("non reconnu");
     expect(screen.text).toContain("#LPE:identity");
+  });
+
+  it("re-scan d'un appareil DÉJÀ enrôlé → écran MàJ (bouton télécharger) sans ré-enrôler", async () => {
+    const { supabase, store } = makeDraftDb({
+      step: "identity",
+      draft: {},
+      devices: { [DEVICE_ID]: { status: "active" } },
+    });
+    const screen = await handleEnrollReply(staff, "identity", DEVID_QR, baseDeps(supabase));
+    // Pas de progression vers customer_ref : le brouillon est supprimé.
+    expect(store.deleted).toBe(true);
+    expect(store.draft).toBeNull();
+    expect(screen.text).toContain("déjà enrôlé");
+    expect(screen.text).toContain("Samsung SM-A125F");
+    const keyboard = (screen.reply_markup as { inline_keyboard?: { callback_data?: string }[][] })
+      .inline_keyboard;
+    const flat = (keyboard ?? []).flat();
+    expect(flat.some((b) => b.callback_data === "nav:lp_app")).toBe(true);
   });
 });
 

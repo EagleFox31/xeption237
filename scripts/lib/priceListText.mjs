@@ -68,10 +68,33 @@ export function parseStorageGo(text) {
 /**
  * État annoncé par la grille : Samsung « neufs scellés » ; iPhone « non scellés, sauf 17 Pro Max ».
  * Pixel : non écrit, mais les prix de la grille sont ceux des fiches neuves (constaté le 25/11/2026).
+ * Valeur par défaut seulement : une marque d'état sur la ligne (voir lineCondition) prime.
  */
 export function sectionCondition(brand, model) {
   if (brand === 'apple') return model.startsWith('17promax') ? 'new' : 'refurbished';
   return 'new';
+}
+
+/**
+ * Marque d'état collée après le stockage : « (256)S » scellé, « (256)D » descellé,
+ * « (512)N.actif » / « (512)N.A » non activé, « (512)actif » / « (512)A » activé.
+ * Un appareil descellé ou activé correspond à une fiche « refurbished » (non scellé).
+ */
+const CONDITION_MARKS = [
+  { condition: 'new', pattern: /^(s|n\.?\s*a(ctif)?)$/i },
+  { condition: 'refurbished', pattern: /^(d|a(ctif)?)$/i },
+];
+
+/** Génération écrite comme une année avant le stockage : « Se(2022)(128) ». */
+const GENERATION_YEAR = /\(((?:19|20)\d{2})\)(?=\s*\()/g;
+
+/** État porté par la ligne elle-même (null si aucune marque après le stockage). */
+export function lineCondition(text) {
+  const s = String(text);
+  const close = s.lastIndexOf(')');
+  if (close < 0) return null;
+  const mark = s.slice(close + 1).trim();
+  return CONDITION_MARKS.find((m) => m.pattern.test(mark))?.condition ?? null;
 }
 
 export const priceKey = (brand, model, storageGo) => `${brand}|${model}|${storageGo ?? '?'}`;
@@ -95,12 +118,13 @@ export function parsePriceList(messages) {
       const m = trimmed.match(LINE);
       if (!m || !/[a-z]/i.test(m[1]) && brand !== 'apple') continue;
       const price = parsePrice(m[2]);
-      const storageGo = parseStorageGo(m[1]);
+      const body = m[1].replace(GENERATION_YEAR, ' $1 ');
+      const storageGo = parseStorageGo(body);
       if (!price || !storageGo) continue;
-      const label = m[1].replace(/\(.*$/, '').replace(/\d+\s*(go|gb|g|giga)\b.*$/i, '');
+      const label = body.replace(/\(.*$/, '').replace(/\d+\s*(go|gb|g|giga)\b.*$/i, '');
       const model = (brand === 'google' ? 'pixel' : '') + compactModel(brand, label).replace(/^pixel/, '');
       if (!model) continue;
-      items.push({ brand, model, storageGo, price, condition: sectionCondition(brand, model), key: priceKey(brand, model, storageGo), line: trimmed });
+      items.push({ brand, model, storageGo, price, condition: lineCondition(body) ?? sectionCondition(brand, model), key: priceKey(brand, model, storageGo), line: trimmed });
     }
   }
   return items;
@@ -119,8 +143,10 @@ export function diffPriceList(items, products) {
     const key = priceKey(brand, model, parseStorageGo(p.name));
     byKey.set(key, [...(byKey.get(key) ?? []), p]);
   }
+  // Scellé et descellé d'un même modèle sont deux lignes distinctes, pas un doublon.
+  const lineKey = (it) => `${it.key}|${it.condition ?? '?'}`;
   const counts = new Map();
-  for (const it of items) counts.set(it.key, (counts.get(it.key) ?? 0) + 1);
+  for (const it of items) counts.set(lineKey(it), (counts.get(lineKey(it)) ?? 0) + 1);
 
   const report = { update: [], same: [], missing: [], ambiguous: [] };
   for (const it of items) {
@@ -128,7 +154,7 @@ export function diffPriceList(items, products) {
     // Une fiche « neuve » et une « non scellée » partagent la clé : l'état annoncé tranche.
     const byCondition = it.condition ? all.filter((p) => p.condition === it.condition) : [];
     const found = all.length > 1 && byCondition.length > 0 ? byCondition : all;
-    if (counts.get(it.key) > 1) report.ambiguous.push({ ...it, reason: 'ligne en double dans la grille', products: found });
+    if (counts.get(lineKey(it)) > 1) report.ambiguous.push({ ...it, reason: 'ligne en double dans la grille', products: found });
     else if (found.length === 0) report.missing.push(it);
     else if (found.length > 1) report.ambiguous.push({ ...it, reason: 'plusieurs fiches en base', products: found });
     // Prix d'un neuf scellé ≠ prix d'un non scellé : ne jamais croiser les états.

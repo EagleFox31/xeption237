@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compactModel,
   diffPriceList,
+  lineCondition,
   parsePrice,
   parsePriceList,
   parseStorageGo,
@@ -79,5 +80,68 @@ describe('diffPriceList', () => {
 
   it('liste les modèles absents du site sans les créer', () => {
     expect(report.missing.map((r) => r.key)).toEqual(['apple|17promax|512', 'samsung|flip4|256']);
+  });
+});
+
+describe("grille à marques d'état et générations (décembre 2026)", () => {
+  const PIXEL_SD = `GOOGLE PIXEL
+S = Scellé / D = Descellé
+Pixel 9 Pro(256)S: 430.000
+Pixel 9 Pro(256)D: 365.000
+Pixel 8 Pro(128)D: 205.000
+Pixel 8a(128)D: 140.000`;
+  const SAMSUNG_ACTIF = `PRIX SAMSUNG
+Z Fold 6(512)N.actif: 650.000
+Z Fold 6(512)actif: 600.000
+S24 Ultra(256)N.A: 490.000
+S24 Ultra(256)A: 445.000
+S10(128)duos: 80.000`;
+  const IPHONE_SE = `IPHONES DESCELLÉS
+Se(2022)(128): 95.000
+Se(2022)(64): 85.000
+Se(2020)(128): 70.000`;
+
+  it.each([
+    ['Pixel 9 Pro(256)S', 'new'],
+    ['Pixel 9 Pro(256)D', 'refurbished'],
+    ['Z Fold 6(512)N.actif', 'new'],
+    ['Z Fold 6(512)actif', 'refurbished'],
+    ['S24 Ultra(256)N.A', 'new'],
+    ['S24 Ultra(256)A', 'refurbished'],
+    ['S10(128)duos', null],
+    ['S24Ultra(256/12)', null],
+    ['13pro max 128G', null],
+  ])('lineCondition(%s) = %s', (text, expected) => expect(lineCondition(text)).toBe(expected));
+
+  it('lit la génération écrite comme une année sans la prendre pour un stockage', () => {
+    expect(parsePriceList([IPHONE_SE]).map((i) => i.key)).toEqual([
+      'apple|se2022|128',
+      'apple|se2022|64',
+      'apple|se2020|128',
+    ]);
+  });
+
+  const products = [
+    { id: 'n', name: 'Google Pixel 9 Pro 256 Go', price: 375000, brandSlug: 'google', condition: 'new' },
+    { id: 'r', name: 'Google Pixel 8 Pro 128 Go Non scellé', price: 205000, brandSlug: 'google', condition: 'refurbished' },
+    { id: 'p', name: 'Google Pixel 8 Pro 128 Go', price: 260000, brandSlug: 'google', condition: 'new' },
+    { id: 'a', name: 'Google Pixel 8a 128 Go', price: 160000, brandSlug: 'google', condition: 'new' },
+    { id: 's', name: 'Samsung Galaxy S24 Ultra 256 Go', price: 425000, brandSlug: 'samsung', condition: 'new' },
+  ];
+  const report = diffPriceList(parsePriceList([PIXEL_SD, SAMSUNG_ACTIF]), products);
+
+  it('rapproche scellé et descellé sans les prendre pour des doublons', () => {
+    expect(report.update.map((r) => [r.product.id, r.price])).toEqual([['n', 430000], ['s', 490000]]);
+    expect(report.same.map((r) => r.product.id)).toEqual(['r']);
+    expect(report.ambiguous.map((r) => r.reason)).not.toContain('ligne en double dans la grille');
+  });
+
+  it("n'écrit jamais un prix descellé sur une fiche neuve", () => {
+    const refused = report.ambiguous.filter((r) => r.reason === 'état différent (grille refurbished, fiche new)');
+    expect(refused.map((r) => r.line.replace(/\s+/g, ' '))).toEqual([
+      'Pixel 9 Pro(256)D: 365.000',
+      'Pixel 8a(128)D: 140.000',
+      'S24 Ultra(256)A: 445.000',
+    ]);
   });
 });

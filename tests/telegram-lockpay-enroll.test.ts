@@ -126,7 +126,7 @@ describe("parseLpeTag", () => {
     expect(parseLpeTag("Collez le QR…\n\n#LPE:identity")).toBe("identity");
   });
   it("route les étapes texte existantes", () => {
-    expect(parseLpeTag("x\n#LPE:customer_ref")).toBe("customer_ref");
+    expect(parseLpeTag("x\n#LPE:customer_name")).toBe("customer_name");
     expect(parseLpeTag("x\n#LPE:total")).toBe("total");
   });
   it("renvoie null hors tag", () => {
@@ -147,10 +147,10 @@ describe("screenEnrollStart — démarre par l'identité de l'appareil", () => {
 });
 
 describe("handleEnrollReply — étape identity", () => {
-  it("un QR DEVID1 valide pré-remplit model + deviceId (verbatim) et passe à la réf client", async () => {
+  it("un QR DEVID1 valide pré-remplit model + deviceId (verbatim) et passe au nom client", async () => {
     const { supabase, store } = makeDraftDb({ step: "identity", draft: {} });
     const screen = await handleEnrollReply(staff, "identity", DEVID_QR, baseDeps(supabase));
-    expect(store.step).toBe("customer_ref");
+    expect(store.step).toBe("customer_name");
     expect(store.draft).toMatchObject({
       device_id: DEVICE_ID,
       model: "Samsung SM-A125F",
@@ -158,15 +158,15 @@ describe("handleEnrollReply — étape identity", () => {
       app_version: "0.1.0",
     });
     expect(screen.text).toContain("Samsung SM-A125F");
-    expect(screen.text).toContain("#LPE:customer_ref");
+    expect(screen.text).toContain("#LPE:customer_name");
   });
 
   it("« - » bascule en saisie manuelle (aucun model pré-rempli)", async () => {
     const { supabase, store } = makeDraftDb({ step: "identity", draft: {} });
     const screen = await handleEnrollReply(staff, "identity", "-", baseDeps(supabase));
-    expect(store.step).toBe("customer_ref");
+    expect(store.step).toBe("customer_name");
     expect(store.draft).toEqual({});
-    expect(screen.text).toContain("#LPE:customer_ref");
+    expect(screen.text).toContain("#LPE:customer_name");
   });
 
   it("un payload non reconnu redemande l'identité sans avancer", async () => {
@@ -184,7 +184,7 @@ describe("handleEnrollReply — étape identity", () => {
       devices: { [DEVICE_ID]: { status: "active" } },
     });
     const screen = await handleEnrollReply(staff, "identity", DEVID_QR, baseDeps(supabase));
-    // Pas de progression vers customer_ref : le brouillon est supprimé.
+    // Pas de progression vers customer_name : le brouillon est supprimé.
     expect(store.deleted).toBe(true);
     expect(store.draft).toBeNull();
     expect(screen.text).toContain("déjà enrôlé");
@@ -200,7 +200,7 @@ describe("handleEnrollReply — model-skip après scan", () => {
   it("si le modèle vient du scan, l'étape nom enchaîne directement sur l'IMEI", async () => {
     const { supabase, store } = makeDraftDb({
       step: "customer_name",
-      draft: { customer_ref: "DOSSIER-204", device_id: DEVICE_ID, model: "Samsung SM-A125F" },
+      draft: { device_id: DEVICE_ID, model: "Samsung SM-A125F" },
     });
     const screen = await handleEnrollReply(staff, "customer_name", "Alain Mballa", baseDeps(supabase));
     expect(store.step).toBe("imei");
@@ -212,7 +212,7 @@ describe("handleEnrollReply — model-skip après scan", () => {
   it("sans modèle (flux manuel), l'étape nom demande le modèle", async () => {
     const { supabase, store } = makeDraftDb({
       step: "customer_name",
-      draft: { customer_ref: "DOSSIER-204" },
+      draft: {},
     });
     const screen = await handleEnrollReply(staff, "customer_name", "Alain Mballa", baseDeps(supabase));
     expect(store.step).toBe("model");
@@ -223,7 +223,6 @@ describe("handleEnrollReply — model-skip après scan", () => {
 
 describe("actionEnrollConfirm — transmet le deviceId verbatim à l'edge", () => {
   const fullDraft = {
-    customer_ref: "DOSSIER-204",
     customer_name: "Alain Mballa",
     model: "Samsung SM-A125F",
     imei: "",
@@ -255,6 +254,8 @@ describe("actionEnrollConfirm — transmet le deviceId verbatim à l'edge", () =
       total_price_xaf: 135000,
       installment_count: 3,
     });
+    // La réf client n'est plus transmise : la base la génère (DEFAULT séquentiel LPE-####).
+    expect(sent.customer_ref).toBeUndefined();
     // Un QR doit être produit (secret dans les pixels, jamais en légende).
     expect(result.photo?.bytes).toBeInstanceOf(Uint8Array);
     expect(result.photo?.caption ?? "").not.toContain(DEVICE_ID);

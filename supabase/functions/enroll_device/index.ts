@@ -93,8 +93,15 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   }
 
   // ── Validation des entrées (logique pure partagée) ─────────────────────────
-  const ref = validateName(String(body.customer_ref ?? ""));
-  if (!ref.ok) return json({ error: "customer_ref_invalid" }, 400);
+  // `customer_ref` est OPTIONNELLE : si absente/vide, la base la génère (DEFAULT séquentiel
+  // `LPE-####`, migration 20261208_001). On ne valide (et ne rejette) que si une valeur est fournie.
+  const rawRef = String(body.customer_ref ?? "").trim();
+  let customerRef: string | null = null;
+  if (rawRef) {
+    const ref = validateName(rawRef);
+    if (!ref.ok) return json({ error: "customer_ref_invalid" }, 400);
+    customerRef = ref.value;
+  }
   const name = validateName(String(body.customer_name ?? ""));
   if (!name.ok) return json({ error: "customer_name_invalid" }, 400);
   const model = validateModel(String(body.model ?? ""));
@@ -154,19 +161,24 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
     .maybeSingle();
   const reEnroll = !!existing;
 
+  // Upsert : on OMET `customer_ref` quand elle n'est pas fournie, pour que
+  //   • un INSERT (nouveau device) applique le DEFAULT séquentiel de la base (`LPE-####`) ;
+  //   • un UPDATE (ré-enrôlement, conflit sur id) PRÉSERVE la référence déjà attribuée.
+  const deviceRow: Record<string, unknown> = {
+    id: deviceId,
+    customer_name: name.value,
+    imei: imei.value || null,
+    model: model.value,
+    device_secret_encrypted: encrypted,
+    status: "active",
+    sold_at: soldAtIso,
+    total_price_xaf: total,
+    updated_at: soldAtIso,
+  };
+  if (customerRef !== null) deviceRow.customer_ref = customerRef;
+
   const { error: devErr } = await supabase.schema("lock_pay").from("device").upsert(
-    {
-      id: deviceId,
-      customer_ref: ref.value,
-      customer_name: name.value,
-      imei: imei.value || null,
-      model: model.value,
-      device_secret_encrypted: encrypted,
-      status: "active",
-      sold_at: soldAtIso,
-      total_price_xaf: total,
-      updated_at: soldAtIso,
-    },
+    deviceRow,
     { onConflict: "id" },
   );
   if (devErr) {

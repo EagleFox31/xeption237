@@ -47,8 +47,11 @@ enrôlé vive dans le Telegram de l'opérateur (compromis du Telegram opérateur
 ## 4. Parcours bot (commun A/B)
 
 1. Menu Lock-Pay (déjà **direction-only**, `RANK_DIRECTION`) → **« ➕ Enrôler un appareil »**.
-2. Saisie guidée (état conversationnel) : `customer_ref`, `customer_name`, `model`, `imei`, `total_price_xaf`,
+2. Saisie guidée (état conversationnel) : `customer_name`, `model`, `imei`, `total_price_xaf`,
    **nb de tranches** (boutons 1/2/3/4/6). Durées [7,14,30] + digits 8 par défaut.
+   ⚠️ **La « Référence client » n'est PLUS saisie** (depuis 2026-12-08, migration `20261208_001`) :
+   `customer_ref` est généré automatiquement par la base (DEFAULT séquentiel `LPE-####`). L'ancienne
+   étape 1/6 « Référence client » (saisie bidon « XXXT ») est supprimée ⇒ flux en 5 étapes.
 3. Échéancier **auto-réparti** (même règle que le script : arrondi 500, dernière tranche ajuste, 1ʳᵉ à +30 j).
    Édition fine des dates = itération ultérieure.
 4. **Écran de confirmation** (récap : client, modèle, **IMEI masqué**, total, N tranches, mensualité estimée,
@@ -65,6 +68,9 @@ enrôlé vive dans le Telegram de l'opérateur (compromis du Telegram opérateur
 - **Option B uniquement** : table `lock_pay.provisioning_token` (`token_sha256`, `device_id` FK CASCADE,
   `expires_at`, `consumed_at`, `created_at`) — RLS + service_role only, hérité par `ALTER DEFAULT PRIVILEGES`.
 - Pas de FK ERP : `customer_ref` reste texte souple + `customer_name` snapshot (découplage conservé).
+  Depuis `20261208_001`, `customer_ref` a un DEFAULT séquentiel (`lock_pay.device_ref_seq` → `LPE-####`) :
+  l'INSERT qui omet la colonne (upsert supabase-js) l'applique ; un ré-enrôlement (conflit → UPDATE) qui
+  ne l'inclut pas PRÉSERVE la valeur. Séquence réservée `service_role` (REVOKE large + GRANT ciblé).
 
 ## 6. Garde-fous / sécurité
 

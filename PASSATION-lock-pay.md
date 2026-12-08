@@ -1323,3 +1323,34 @@ Aucune action prod supplémentaire.
 Commits **d7acb98** + **de228ae** restent LOCAUX : **NE PAS pousser** la branche tant qu'Anjl
 ne le demande pas explicitement (sa décision « Garder » porte sur la branche rescan, pas sur un
 push). État : lot backend terminé, committé, en attente d'une demande de push. Rien d'autre à faire.
+
+## 2026-12-08 16:59 — Nettoyage prod : suppression des 5 appareils de test lock_pay.device
+- **Contexte** : Anjl a demandé de retirer les appareils de test visibles dans le sélecteur blocage/déblocage du bot. Pas de flow bot de suppression — opération DML directe.
+- **Vérifié avant** (lecture seule via DATABASE_URL + pg) : 5 lignes dans `lock_pay.device` (3 fixtures seed LP-TEST-001/002/003 « Démo Alpha/Bravo/Charlie », 1 « Appareil Test Direction » test-anjl-01, 1 « Ibrahim » SM-G996U = vrai device heartbeat vc3). FK enfants tous `ON DELETE CASCADE` (installment, unlock_code, payment, device_audit).
+- **Exécuté** (décision Anjl = les 5, Ibrahim inclus) : `DELETE FROM lock_pay.device` dans une transaction. 5 lignes supprimées ; cascade a nettoyé 16 `installment` + 1 `device_audit`. État après : device=0, installment=0, unlock_code=0, payment=0, device_audit=0.
+- **⚠️ Récurrence** : `scripts/seed-lock-pay-devices.mjs` ré-insère les 3 démo (LP-TEST-00x) si relancé ; `scripts/provision-lock-pay-device.mjs` pour un provisioning manuel. Ne pas relancer le seed sauf besoin de re-peupler.
+- **Git/prod** : suppression de données de test, aucun changement de code. Rien à committer. Branche `claude/lock-pay-backend-01b66c` toujours NON poussée (attente feu vert Anjl).
+
+## 2026-12-08 17:24 — Référence client auto-incrémentée (suppression de l'étape de saisie)
+
+- **Demande Anjl** : « la ref doit être cré à auto increment et automatiquement » — le staff tapait une
+  référence bidon (« XXXT ») à l'étape 1/6 de l'enrôlement. Retirée de bout en bout.
+- **Migration** `supabase/migrations/20261208_001_lock_pay_device_ref_autoincrement.sql` (**appliquée** via
+  `npm run db:apply`, vérifiée) : séquence `lock_pay.device_ref_seq` + `SET DEFAULT ('LPE-'||lpad(nextval…,4,'0'))`
+  sur `customer_ref` → `LPE-0001`, `LPE-0002`… REVOKE large + `GRANT USAGE,SELECT … TO service_role`.
+  Idempotente (CREATE SEQUENCE IF NOT EXISTS, SET DEFAULT), `lock_pay.device` vide (0 ligne) → pas de rattrapage.
+- **Edge `enroll_device`** : `customer_ref` rendu OPTIONNEL. Upsert OMET la colonne quand absente ⇒ INSERT
+  applique le DEFAULT, ré-enrôlement (conflit→UPDATE) PRÉSERVE la valeur. Validation conservée si une valeur
+  est fournie (`customer_ref_invalid`).
+- **Bot (`_shared/telegramLockPayEnroll.ts`)** : étape `customer_ref` SUPPRIMÉE. Flux : `identity → customer_name
+  → model → imei → total → nb tranches → confirm` (étapes renumérotées /6 → /5). Les 3 amorces de brouillon
+  (`screenEnrollResume`, `screenEnrollAttach`, `lockpay_announce`) redirigées `customer_ref` → `customer_name`.
+  Ligne « 🏷️ Réf » retirée du récap de confirmation.
+- **Tests** : `tests/telegram-lockpay-enroll.test.ts` + `…-modelb.test.ts` mis à jour (tag/step `customer_ref`
+  → `customer_name`, drafts nettoyés, assertion `customer_ref` absent du body POST). `npx vitest run` = **20/20 OK**.
+- **Déployé** (project-ref tawnusmfyvugqczaydat, `--no-verify-jwt --use-api`) : `enroll_device`,
+  `lockpay_announce`, `telegram-bot-entry` (ce dernier embarque le flux `_shared`).
+- **Doc** : `docs/plans/cadrage-lock-pay-enrolement-bot.md` (§4 parcours + §5 données) mis à jour.
+- **Git/prod** : code **déployé mais NON commité** (branche `claude/lock-pay-backend-01b66c` non poussée,
+  attente feu vert Anjl). Fichiers touchés : migration (nouvelle), `enroll_device/index.ts`,
+  `_shared/telegramLockPayEnroll.ts`, `lockpay_announce/index.ts`, 2 specs, cadrage doc, ce PASSATION.

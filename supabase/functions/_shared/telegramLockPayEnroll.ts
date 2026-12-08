@@ -2,7 +2,8 @@
  * Telegram Bot — Lock-Pay : enrôlement guidé d'un appareil vendu à crédit, 100 % in-chat.
  *
  * Parcours (réservé Direction, gate de rang fait côté routeur) :
- *   ➕ Enrôler → customer_ref → customer_name → model → imei → total → nb tranches (boutons)
+ *   ➕ Enrôler → customer_name → model → imei → total → nb tranches (boutons)
+ *   (la référence client `LPE-####` est désormais générée par la base, migration 20261208_001)
  *   → écran de confirmation (récap + échéancier) → Confirmer → appel Edge `enroll_device`
  *   → le bot poste le QR de provisioning (Option A : QR affiché dans le chat).
  *
@@ -34,10 +35,9 @@ import {
   validateName,
 } from "./lockPayEnroll.ts";
 
-/** Étapes de la saisie guidée. Les 5 premières sont des réponses texte (force_reply + tag `#LPE:`). */
+/** Étapes de la saisie guidée. Les premières sont des réponses texte (force_reply + tag `#LPE:`). */
 export type EnrollStep =
   | "identity"
-  | "customer_ref"
   | "customer_name"
   | "model"
   | "imei"
@@ -49,15 +49,19 @@ export type EnrollStep =
 const LPE_TAG_PREFIX = "#LPE:";
 
 /** Étapes texte valides pour le tag (count/confirm passent par des boutons, pas par une réponse). */
-const TEXT_STEPS: EnrollStep[] = ["identity", "customer_ref", "customer_name", "model", "imei", "total"];
+const TEXT_STEPS: EnrollStep[] = ["identity", "customer_name", "model", "imei", "total"];
 
 /** Valeurs tapées par l'opérateur pour sauter le scan d'identité et saisir à la main. */
 const SKIP_IDENTITY_TOKENS = new Set(["-", "skip", "passer", "manuel", "manuelle"]);
 
-/** Invite « référence client », réutilisée après le scan d'identité comme en saisie manuelle. */
-const REF_PROMPT =
-  "<b>Référence client</b>\n" +
-  "Un identifiant interne (numéro de dossier, téléphone, code vendeur…).";
+/**
+ * Invite « nom du client », réutilisée après le scan d'identité comme en saisie manuelle.
+ * La référence client n'est plus demandée : la base l'attribue automatiquement (séquence `LPE-####`,
+ * migration 20261208_001). Le nom est donc la première information saisie par l'opérateur.
+ */
+const NAME_PROMPT =
+  "<b>Nom du client</b>\n" +
+  "Le nom affiché sur le dossier.";
 
 export interface EnrollDeps {
   /** Client Supabase service_role (lecture/écriture du schéma lock_pay). */
@@ -78,7 +82,6 @@ export interface EnrollDeps {
 
 /** Brouillon accumulé étape par étape (aucune donnée secrète). */
 interface EnrollDraft {
-  customer_ref?: string;
   customer_name?: string;
   model?: string;
   imei?: string;
@@ -127,7 +130,7 @@ function serviceUnavailable(deps: EnrollDeps): Screen {
 
 /** Détecte une réponse à un prompt d'enrôlement et renvoie l'étape concernée (ou null). */
 export function parseLpeTag(text: string): EnrollStep | null {
-  const match = String(text ?? "").match(/#LPE:(identity|customer_ref|customer_name|model|imei|total)\s*$/);
+  const match = String(text ?? "").match(/#LPE:(identity|customer_name|model|imei|total)\s*$/);
   return match ? (match[1] as EnrollStep) : null;
 }
 
@@ -272,8 +275,8 @@ export async function screenEnrollStartPush(
 
 /**
  * Reprise après annonce (bouton « Configurer les échéances » du message envoyé par `lockpay_announce`).
- * Le brouillon a été pré-rempli (device_id/model + pair_code, étape `customer_ref`) par l'edge ; on
- * (re)pose simplement l'invite « référence client ». Pas d'appareil en attente → message neutre.
+ * Le brouillon a été pré-rempli (device_id/model + pair_code, étape `customer_name`) par l'edge ; on
+ * (re)pose simplement l'invite « nom du client ». Pas d'appareil en attente → message neutre.
  */
 export async function screenEnrollResume(staff: StaffMember, deps: EnrollDeps): Promise<Screen> {
   if (!deps.supabase) return serviceUnavailable(deps);
@@ -285,7 +288,7 @@ export async function screenEnrollResume(staff: StaffMember, deps: EnrollDeps): 
     };
   }
   const modelLine = draft.model ? `✅ Appareil appairé : <b>${deps.escapeHtml(draft.model)}</b>\n\n` : "";
-  return promptScreen("customer_ref", `${modelLine}${REF_PROMPT}`, "ex. DOSSIER-204 ou 699123456");
+  return promptScreen("customer_name", `${modelLine}${NAME_PROMPT}`, "ex. Alain Mballa");
 }
 
 // ── Flux « modèle B » (1 scan = QR d'install) : rattachement depuis la notif Direction ───────
@@ -300,7 +303,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * Bouton « Rattacher / échéancier » de la notif « appareil non rattaché » (émise par `lockpay_announce`).
  * L'appareil s'est auto-annoncé (modèle B) et attend dans `lock_pay.enrollment_request`. Le membre de
  * la Direction qui tape ce bouton DEVIENT le propriétaire du brouillon : on l'amorce avec le device_id
- * + le modèle issus de la file, marqué `model_b`, puis on (re)pose l'invite « référence client ».
+ * + le modèle issus de la file, marqué `model_b`, puis on (re)pose l'invite « nom du client ».
  *
  * États : `announced` → OK (rattachement) ; `ready`/`consumed` → déjà traité ; sinon → file expirée/absente.
  */
@@ -346,7 +349,7 @@ export async function screenEnrollAttach(
   }
 
   const model = typeof row.model === "string" && row.model.trim() ? row.model.trim() : undefined;
-  await saveDraft(deps, staff.telegram_user_id, "customer_ref", {
+  await saveDraft(deps, staff.telegram_user_id, "customer_name", {
     device_id: id,
     model,
     android_release: typeof row.android_release === "string" ? row.android_release : undefined,
@@ -355,7 +358,7 @@ export async function screenEnrollAttach(
   });
 
   const modelLine = model ? `✅ Appareil à rattacher : <b>${deps.escapeHtml(model)}</b>\n\n` : "";
-  return promptScreen("customer_ref", `${modelLine}${REF_PROMPT}`, "ex. DOSSIER-204 ou 699123456");
+  return promptScreen("customer_name", `${modelLine}${NAME_PROMPT}`, "ex. Alain Mballa");
 }
 
 /**
@@ -494,8 +497,8 @@ export async function handleEnrollReply(
     case "identity": {
       // Saisie manuelle demandée → on bascule vers l'ancien flux (modèle tapé à l'étape dédiée).
       if (SKIP_IDENTITY_TOKENS.has(value.toLowerCase())) {
-        await saveDraft(deps, staff.telegram_user_id, "customer_ref", draft);
-        return promptScreen("customer_ref", REF_PROMPT, "ex. DOSSIER-204 ou 699123456");
+        await saveDraft(deps, staff.telegram_user_id, "customer_name", draft);
+        return promptScreen("customer_name", NAME_PROMPT, "ex. Alain Mballa");
       }
       const identity = parseDeviceIdentity(value);
       if (!identity) {
@@ -519,30 +522,17 @@ export async function handleEnrollReply(
       draft.model = identity.model;
       draft.android_release = identity.androidRelease || undefined;
       draft.app_version = identity.appVersion || undefined;
-      await saveDraft(deps, staff.telegram_user_id, "customer_ref", draft);
-      return promptScreen(
-        "customer_ref",
-        `✅ Appareil reconnu : <b>${deps.escapeHtml(identity.model)}</b>\n\n${REF_PROMPT}`,
-        "ex. DOSSIER-204 ou 699123456",
-      );
-    }
-    case "customer_ref": {
-      const res = validateName(value);
-      if (!res.ok) {
-        return promptScreen("customer_ref", "❌ Référence trop courte. Réessayez (Étape 1/6).", "ex. DOSSIER-204");
-      }
-      draft.customer_ref = res.value;
       await saveDraft(deps, staff.telegram_user_id, "customer_name", draft);
       return promptScreen(
         "customer_name",
-        "Étape 2/6 — <b>Nom du client</b>\nLe nom affiché sur le dossier.",
+        `✅ Appareil reconnu : <b>${deps.escapeHtml(identity.model)}</b>\n\n${NAME_PROMPT}`,
         "ex. Alain Mballa",
       );
     }
     case "customer_name": {
       const res = validateName(value);
       if (!res.ok) {
-        return promptScreen("customer_name", "❌ Nom trop court. Réessayez (Étape 2/6).", "ex. Alain Mballa");
+        return promptScreen("customer_name", "❌ Nom trop court. Réessayez (Étape 1/5).", "ex. Alain Mballa");
       }
       draft.customer_name = res.value;
       // Modèle déjà connu via le scan d'identité → on saute l'étape modèle et on passe à l'IMEI.
@@ -565,13 +555,13 @@ export async function handleEnrollReply(
     case "model": {
       const res = validateModel(value);
       if (!res.ok) {
-        return promptScreen("model", "❌ Modèle trop court. Réessayez (Étape 3/6).", "ex. Samsung Galaxy A15");
+        return promptScreen("model", "❌ Modèle trop court. Réessayez (Étape 2/5).", "ex. Samsung Galaxy A15");
       }
       draft.model = res.value;
       await saveDraft(deps, staff.telegram_user_id, "imei", draft);
       return promptScreen(
         "imei",
-        "Étape 4/6 — <b>IMEI</b> (14 à 16 chiffres)\n" +
+        "Étape 3/5 — <b>IMEI</b> (14 à 16 chiffres)\n" +
           "Facultatif : tapez <b>-</b> pour passer cette étape.",
         "ex. 352099001761481 ou -",
       );
@@ -581,7 +571,7 @@ export async function handleEnrollReply(
       if (!res.ok) {
         return promptScreen(
           "imei",
-          "❌ IMEI invalide (14 à 16 chiffres) — ou tapez <b>-</b> pour passer. Réessayez (Étape 4/6).",
+          "❌ IMEI invalide (14 à 16 chiffres) — ou tapez <b>-</b> pour passer. Réessayez (Étape 3/5).",
           "ex. 352099001761481 ou -",
         );
       }
@@ -589,14 +579,14 @@ export async function handleEnrollReply(
       await saveDraft(deps, staff.telegram_user_id, "total", draft);
       return promptScreen(
         "total",
-        "Étape 5/6 — <b>Prix total à crédit (FCFA)</b>",
+        "Étape 4/5 — <b>Prix total à crédit (FCFA)</b>",
         "ex. 135000 ou 135k",
       );
     }
     case "total": {
       const amount = parseAmountXaf(value);
       if (amount === null) {
-        return promptScreen("total", "❌ Montant non reconnu (ex. 135000 ou 135k). Réessayez (Étape 5/6).", "ex. 135000");
+        return promptScreen("total", "❌ Montant non reconnu (ex. 135000 ou 135k). Réessayez (Étape 4/5).", "ex. 135000");
       }
       draft.total_price_xaf = amount;
       await saveDraft(deps, staff.telegram_user_id, "count", draft);
@@ -607,7 +597,7 @@ export async function handleEnrollReply(
   }
 }
 
-/** Étape 6 : choix du nombre de tranches (boutons inline). */
+/** Étape 5 : choix du nombre de tranches (boutons inline). */
 function screenCountPicker(total: number, deps: EnrollDeps): Screen {
   const buttons: InlineButton[][] = [];
   let rowBuf: InlineButton[] = [];
@@ -624,7 +614,7 @@ function screenCountPicker(total: number, deps: EnrollDeps): Screen {
 
   return {
     text:
-      "Étape 6/6 — <b>Nombre de tranches</b>\n\n" +
+      "Étape 5/5 — <b>Nombre de tranches</b>\n\n" +
       `Prix total : <b>${formatXaf(total)}</b>\n` +
       "Les échéances tombent tous les 30 jours (1ʳᵉ à +30 j). La dernière ajuste l'arrondi.",
     reply_markup: { inline_keyboard: [...buttons, [lpBack], deps.homeRow] },
@@ -650,7 +640,7 @@ export async function screenEnrollConfirm(
     };
   }
 
-  if (!draft.customer_ref || !draft.customer_name || !draft.model || typeof draft.total_price_xaf !== "number") {
+  if (!draft.customer_name || !draft.model || typeof draft.total_price_xaf !== "number") {
     return {
       text: "❌ Données incomplètes. Recommencez l'enrôlement.",
       reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
@@ -676,7 +666,6 @@ export async function screenEnrollConfirm(
     text:
       "🧾 <b>Confirmer l'enrôlement</b>\n\n" +
       `👤 Client : <b>${esc(draft.customer_name)}</b>\n` +
-      `🏷️ Réf : <code>${esc(draft.customer_ref)}</code>\n` +
       `📱 Modèle : <b>${esc(draft.model)}</b>` +
       imeiLine +
       `\n💰 Total : <b>${formatXaf(draft.total_price_xaf)}</b>\n` +
@@ -713,7 +702,6 @@ export async function actionEnrollConfirm(
   const draft = await loadDraft(deps, staff.telegram_user_id);
   if (
     !draft ||
-    !draft.customer_ref ||
     !draft.customer_name ||
     !draft.model ||
     typeof draft.total_price_xaf !== "number" ||
@@ -729,7 +717,6 @@ export async function actionEnrollConfirm(
       method: "POST",
       headers: { "Content-Type": "application/json", "x-lock-pay-secret": deps.operatorSecret },
       body: JSON.stringify({
-        customer_ref: draft.customer_ref,
         customer_name: draft.customer_name,
         model: draft.model,
         imei: draft.imei ?? "",

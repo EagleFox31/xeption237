@@ -406,8 +406,9 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   // 0 ligne = une autre annonce a gagné la course entre le SELECT et l'UPDATE.
   if (!updated) return json({ error: "already_announced" }, 409);
 
-  // ── Pré-remplir le brouillon d'enrôlement du staff (étape réf client) ───────
+  // ── Pré-remplir le brouillon d'enrôlement du staff (étape « nom du client ») ─
   // Clé = telegram_user_id du staff. Le bot reprendra ce brouillon au tap du bouton.
+  // La référence client n'est plus saisie : la base la génère (LPE-####, migration 20261208_001).
   const staffTelegramId = String(pairing.staff_telegram_id);
   const { error: draftErr } = await supabase
     .schema("lock_pay")
@@ -415,7 +416,7 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
     .upsert(
       {
         telegram_user_id: staffTelegramId,
-        step: "customer_ref",
+        step: "customer_name",
         draft: {
           device_id: deviceId,
           model: model || undefined,

@@ -113,12 +113,12 @@ function baseDeps(supabase: unknown, overrides: Partial<EnrollDeps> = {}): Enrol
 }
 
 describe("screenEnrollAttach — rattachement depuis la notif Direction", () => {
-  it("file `announced` : amorce le brouillon (model_b) pour le staff qui tape et demande la réf", async () => {
+  it("file `announced` : amorce le brouillon (model_b) pour le staff qui tape et demande le nom", async () => {
     const { supabase, store } = makeDb({
       request: { status: "announced", model: "Samsung SM-A125F", android_release: "13", app_version: "0.1.0" },
     });
     const screen = await screenEnrollAttach(staff, DEVICE_ID, baseDeps(supabase));
-    expect(store.draftStep).toBe("customer_ref");
+    expect(store.draftStep).toBe("customer_name");
     expect(store.draft).toMatchObject({
       device_id: DEVICE_ID,
       model: "Samsung SM-A125F",
@@ -127,7 +127,7 @@ describe("screenEnrollAttach — rattachement depuis la notif Direction", () => 
       model_b: true,
     });
     expect(screen.text).toContain("Samsung SM-A125F");
-    expect(screen.text).toContain("#LPE:customer_ref");
+    expect(screen.text).toContain("#LPE:customer_name");
   });
 
   it("deviceId invalide : refus sans toucher au brouillon", async () => {
@@ -172,7 +172,6 @@ describe("actionEnrollReject — ignore une file en attente", () => {
 
 describe("actionEnrollConfirm — branche modèle B", () => {
   const modelBDraft = {
-    customer_ref: "DOSSIER-204",
     customer_name: "Client Démo",
     model: "Samsung SM-A125F",
     imei: "",

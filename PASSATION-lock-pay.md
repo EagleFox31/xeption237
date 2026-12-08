@@ -1354,3 +1354,12 @@ push). État : lot backend terminé, committé, en attente d'une demande de push
 - **Git/prod** : code **déployé mais NON commité** (branche `claude/lock-pay-backend-01b66c` non poussée,
   attente feu vert Anjl). Fichiers touchés : migration (nouvelle), `enroll_device/index.ts`,
   `_shared/telegramLockPayEnroll.ts`, `lockpay_announce/index.ts`, 2 specs, cadrage doc, ce PASSATION.
+
+## 2026-12-08 18:16 — Commit + push réf client auto-incrémentée (LPE-####)
+
+**État : commité ET poussé sur `claude/lock-pay-backend-01b66c` (commit `fe7f465`). Edge functions déjà déployées en prod.**
+
+- Commit `fe7f465` poussé sur origin (branche `claude/lock-pay-backend-01b66c`). PR #76 ouverte, `MERGEABLE`.
+- Seul check CI en échec : **Vercel** (déploiement front) — sans rapport avec ce lot backend-only. Preuve en local : tests 20/20 + migration appliquée/vérifiée.
+- Contenu : migration `20261208_001` (séquence `lock_pay.device_ref_seq` + DEFAULT `LPE-####` sur `device.customer_ref`, grants service_role-only), `enroll_device` (customer_ref optionnel, upsert omet la colonne), bot flow 5 étapes (`_shared/telegramLockPayEnroll.ts`, étape réf supprimée, 3 points de seed redirigés vers `customer_name`), `lockpay_announce`, 2 specs tests, doc cadrage.
+- **Prochaine étape** : rien de bloquant. Tranche 3 (rachat boutique staff) restante côté Smart Troc (hors scope Lock-Pay). PR #76 à faire relire/merger quand Anjl le décide.

@@ -1363,3 +1363,44 @@ push). État : lot backend terminé, committé, en attente d'une demande de push
 - Seul check CI en échec : **Vercel** (déploiement front) — sans rapport avec ce lot backend-only. Preuve en local : tests 20/20 + migration appliquée/vérifiée.
 - Contenu : migration `20261208_001` (séquence `lock_pay.device_ref_seq` + DEFAULT `LPE-####` sur `device.customer_ref`, grants service_role-only), `enroll_device` (customer_ref optionnel, upsert omet la colonne), bot flow 5 étapes (`_shared/telegramLockPayEnroll.ts`, étape réf supprimée, 3 points de seed redirigés vers `customer_name`), `lockpay_announce`, 2 specs tests, doc cadrage.
 - **Prochaine étape** : rien de bloquant. Tranche 3 (rachat boutique staff) restante côté Smart Troc (hors scope Lock-Pay). PR #76 à faire relire/merger quand Anjl le décide.
+
+## 2026-12-08 20:08 — Fix « Donnée invalide » : redéploiement enroll_device (v6)
+
+**Cause racine** de l'échec d'enrôlement live (erreur après confirmation du nombre de tranches) :
+l'edge `enroll_device` déployée en prod était restée l'ANCIENNE version (v5) qui exige encore
+`customer_ref`. Or le bot (`telegram-bot-entry`) a été redéployé sans cette étape (référence
+auto-générée par la base : DEFAULT `LPE-####` + séquence `lock_pay.device_ref_seq`, migration
+`20261208_001` **confirmée appliquée** par introspection prod). Le bot n'envoyant plus `customer_ref`,
+l'edge obsolète renvoyait `customer_ref_invalid` (400) → « ❌ Donnée invalide ».
+
+**Correctif** : redéploiement de `enroll_device` (code déjà commité `fe7f465`, inchangé) :
+`npx supabase functions deploy enroll_device --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+→ version passée **v5 → v6** (updated 2026-12-08T20:04). Aucun fichier source modifié ce lot
+(simple redéploiement de code déjà en git) → rien de nouveau à committer.
+
+**Preuve** : DB DEFAULT+séquence vérifiés en prod ; `npx vitest run tests/telegram-lockpay-enroll.test.ts
+tests/telegram-lockpay-enroll-modelb.test.ts` → **20/20 vert**. Reste : confirmation end-to-end par
+le staff sur Telegram (seule preuve live manquante).
+
+**Leçon (voir ERRORS_LOG 2026-12-08)** : un changement de contrat body entre le bot et une edge
+appelée impose de redéployer LES DEUX edges dans le même lot ; redéployer le bot ne redéploie pas
+`enroll_device`.
+
+## 2026-12-08 22:18 — VRAIE cause de « Donnée invalide » : IMEI vide rejeté par l'edge
+
+L'entrée précédente (redéploiement `enroll_device` v6 pour « edge stale exigeant customer_ref »)
+**n'a PAS corrigé** le bug — l'utilisateur a confirmé KO avec captures. Diagnostic corrigé :
+
+- **Cause racine** : `enroll_device/index.ts` validait l'IMEI **inconditionnellement**
+  (`validateImei(String(body.imei ?? ""))`). Or l'IMEI est **optionnel** : quand le staff saute
+  l'étape (tape `-`), le bot (`telegramLockPayEnroll.ts` ligne 578 `draft.imei = res.value ?? ""`)
+  stocke `""`. L'edge recevait `""`, et `validateImei("")` → `""` n'est pas un token de saut →
+  0 chiffre < 14 → `imei_invalid` → `mapEnrollError` → « ❌ Donnée invalide ». **Tout enrôlement
+  sans IMEI échouait** (cas de la démo DEVID : IMEI affiché « — »).
+- **Fix** : edge `enroll_device` rend l'IMEI optionnel (même motif que `customer_ref` juste au-dessus) —
+  ne valider que si `rawImei` non vide ; `""` ⇒ pas d'IMEI (`imei: null` en base).
+- **Preuve** : `tests/lock-pay-enroll.test.ts` 32/32 (ajout du piège `validateImei('')` rejeté).
+  `enroll_device` redéployée (v7) sur `tawnusmfyvugqczaydat`.
+- **Reste** : validation live par le staff sur Telegram (enrôlement en sautant l'IMEI).
+- **Non commité** : `supabase/functions/enroll_device/index.ts`, `tests/lock-pay-enroll.test.ts`,
+  cette passation, ERRORS_LOG.

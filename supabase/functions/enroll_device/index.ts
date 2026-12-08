@@ -106,8 +106,15 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   if (!name.ok) return json({ error: "customer_name_invalid" }, 400);
   const model = validateModel(String(body.model ?? ""));
   if (!model.ok) return json({ error: "model_invalid" }, 400);
-  const imei = validateImei(String(body.imei ?? ""));
-  if (!imei.ok) return json({ error: "imei_invalid" }, 400);
+  // `imei` est OPTIONNEL : le bot enregistre "" quand le staff saute l'étape (tape "-").
+  // On ne valide (et ne rejette) que si une valeur non vide est fournie ; "" => pas d'IMEI.
+  const rawImei = String(body.imei ?? "").trim();
+  let imeiValue = "";
+  if (rawImei) {
+    const imei = validateImei(rawImei);
+    if (!imei.ok) return json({ error: "imei_invalid" }, 400);
+    imeiValue = imei.value;
+  }
 
   const total = Number(body.total_price_xaf);
   if (!Number.isFinite(total) || total <= 0) return json({ error: "total_invalid" }, 400);
@@ -167,7 +174,7 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   const deviceRow: Record<string, unknown> = {
     id: deviceId,
     customer_name: name.value,
-    imei: imei.value || null,
+    imei: imeiValue || null,
     model: model.value,
     device_secret_encrypted: encrypted,
     status: "active",

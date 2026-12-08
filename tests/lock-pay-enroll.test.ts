@@ -164,6 +164,14 @@ describe('validateImei', () => {
     expect(validateImei('123').ok).toBe(false);
     expect(validateImei('1'.repeat(20)).ok).toBe(false);
   });
+
+  // Piège: une chaîne VIDE n'est PAS un token de saut ("-"/skip/passer) → validateImei('') est REJETÉ.
+  // Le bot stocke draft.imei = "" quand le staff saute l'étape ; l'edge enroll_device DOIT donc
+  // garder l'IMEI vide (ne valider que si non vide) au lieu d'appeler validateImei('') directement,
+  // sinon tout enrôlement sans IMEI renvoie imei_invalid → « Donnée invalide ».
+  it('rejette la chaîne vide (l\'edge doit traiter "" comme « pas d\'IMEI », pas comme une saisie)', () => {
+    expect(validateImei('').ok).toBe(false);
+  });
 });
 
 describe('parseAmountXaf', () => {

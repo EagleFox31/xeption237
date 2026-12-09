@@ -131,7 +131,7 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   const { data: release, error: releaseError } = await supabase
     .schema("lock_pay")
     .from("app_release")
-    .select("version_code, download_url")
+    .select("version_code, download_url, version_name, changelog")
     .eq("is_active", true)
     .order("version_code", { ascending: false })
     .limit(1)
@@ -141,9 +141,12 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
     return json({ error: "release_lookup_failed" }, 500);
   }
 
+  // version_name / changelog sont OPTIONNELS : l'app affiche un libellé générique s'ils sont null.
   return json({
     ok: true,
     target_version_code: release?.version_code ?? null,
     download_url: release?.download_url ?? null,
+    target_version_name: release?.version_name ?? null,
+    changelog: release?.changelog ?? null,
   }, 200);
 });

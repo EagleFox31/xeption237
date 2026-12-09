@@ -1404,3 +1404,136 @@ L'entrée précédente (redéploiement `enroll_device` v6 pour « edge stale exi
 - **Reste** : validation live par le staff sur Telegram (enrôlement en sautant l'IMEI).
 - **Non commité** : `supabase/functions/enroll_device/index.ts`, `tests/lock-pay-enroll.test.ts`,
   cette passation, ERRORS_LOG.
+
+## 2026-12-08 23:01 — Fix IMEI poussé, en attente du retest live
+
+- Commit `f37dc08` (fix IMEI optionnel + test-piège + ERRORS_LOG + cette passation) **poussé** sur
+  `claude/lock-pay-backend-01b66c`. PR #76 MERGEABLE (seul check rouge : Vercel = build front, sans
+  rapport avec ce lot backend ; non chassé).
+- Edge `enroll_device` redéployée (v7) sur Supabase `tawnusmfyvugqczaydat` — le fix est **live**.
+- Rien à déployer sur le VPS OVH : Lock-Pay vit entièrement sur Supabase (DB `lock_pay` + Edge Functions).
+- **Prochaine étape = preuve live** : staff relance l'enrôlement depuis le bot Telegram
+  (Menu Principal → Enrôler), **en sautant l'IMEI (`-`)**, et vérifie qu'on atteint le bon de
+  confirmation sans « Donnée invalide ». Pas de réinstall de l'app Android nécessaire.
+
+## 2026-12-08 23:23 — Vrai fix = Modèle B déjà déployé ; friction actuelle = repli QR (Modèle A)
+
+- **Constat** : l'utilisateur, en retestant l'enrôlement sur le bot, bute sur la saisie manuelle du
+  QR (Étape 1 « Identité de l'appareil »). C'est encore de la friction. Le « vrai fix » demandé
+  (l'app s'auto-annonce → le staff confirme un brouillon pré-rempli, zéro transcription) **est déjà
+  conçu, codé et déployé côté backend** : c'est le **Modèle B — 1 scan install** +
+  `device_heartbeat` (livrés 1–2 déc). La saisie QR actuelle = repli **Modèle A / PROV1 2-scans**,
+  volontairement conservé.
+- **Donc rien de neuf à construire côté backend.** Le trou restant est côté **app Android** : émettre
+  l'annonce Modèle B au 1er lancement (deviceId uuid + claimSecret persistés, POST `lockpay_announce`
+  SANS pairCode), poller `lockpay_provision_status` par deviceId, envoyer `device_heartbeat`
+  (preuve `LOCKPAY-HB1|deviceId|installedVersionCode|day`) — + E2E sur vrai device avec APK release signé.
+- **Action en cours** : question envoyée à la session [lock-pay-android](#local_496d7134-265b-4e25-80aa-a43edafda1b7)
+  pour savoir si le build installé émet déjà l'annonce Modèle B (points 1–4) ou ce qui reste à câbler.
+  En attente de sa réponse (relayée automatiquement). Sans effet de bord.
+- **État inchangé** : fix IMEI live (edge v7), commit `f37dc08` poussé, PR #76 MERGEABLE.
+
+## 2026-12-08 23:30 — App confirme : annonce B câblée ; diagnostic du QR manuel = terrain
+
+- Réponse de la session app : l'annonce Modèle B est **câblée et INCONDITIONNELLE** dans le build
+  courant (branche `feat/device-ui-immersive`). deviceId+claimSecret persistés on-device ; POST
+  `lockpay_announce` sans pairCode au 1er lancement (MainActivity→PairingActivity, auto) ; poll
+  `provision_status` par deviceId (~3 s, timeout ~2,5 min) ; `device_heartbeat` câblé mais
+  **post-enrôlement seulement** (besoin du deviceSecret, posé à `arm()`). Le QR 2-scans = bouton de repli.
+- **Donc le QR manuel du testeur n'est PAS un défaut de build.** Causes terrain : (a) announce a
+  échoué/≠200 → repli QR ; (b) Direction n'a pas tapé « Rattacher » dans les ~2,5 min → poll expire →
+  repli ; (c) tél. déjà provisionné ; (d) APK antérieur au flux B.
+- **Vérif backend (lecture `lockpay_announce/index.ts` + `_shared/lockPayEnrollmentRequest.ts`)** :
+  - POINT 1 (body sans pairCode → DM Direction) **CONFIRMÉ** : `handleAnnounceModelB` → INSERT
+    `enrollment_request` status 'announced' → DM Direction « Rattacher / échéancier » + « Ignorer ».
+  - ⚠️ **Garde install secret** (ligne 184) : si `LOCK_PAY_INSTALL_SECRET` est posé dans l'env tapé
+    par l'APK et que l'app n'envoie pas le header `x-lockpay-install-secret` → **403
+    install_secret_invalid** → repli QR = cause (a). Question posée à l'app : envoie-t-elle ce header ?
+  - POINT 2 **la ligne vit 24 h** (`ENROLL_REQUEST_TTL_MS`), PAS 2,5 min. Aucune fenêtre serveur :
+    announced→ready = déclenché par le Confirm Direction (humain). Le timeout 2,5 min est 100 % app.
+    **Mismatch** : Direction confirme après 2,5 min → device 'ready' côté serveur mais l'app a déjà
+    basculé sur le QR. **Reco app** : re-GET `provision_status` par deviceId avant le repli / au
+    prochain lancement (24 h de marge, pas de ré-annonce). Rien à changer côté backend.
+- **Prochaine étape** : l'app répond sur le header install_secret / le re-poll. Côté backend, rien à
+  coder tant que ce n'est pas tranché. État inchangé : fix IMEI live (v7), `f37dc08` poussé, PR #76.
+
+## 2026-12-08 23:40 — App tranche les 2 points ; reste une décision de config prod
+
+- Réponse app (session lock-pay-android, PR #1, v0.2.8/vc11) :
+  - (a) Le build **n'envoie AUCUN header `x-lockpay-install-secret`**. Gap **prod uniquement** : sans
+    conséquence tant que `LOCK_PAY_INSTALL_SECRET` **n'est pas posé** dans l'env que l'APK tape
+    (cas staging actuel → annonce B ouverte, gardée par claimSecret + plafond IP).
+  - (b) **CORRIGÉ côté app** : PairingActivity reprend la demande d'enrôlement existante (poll-first
+    idempotent) sans ré-annoncer → un `ready` validé par la Direction après l'abandon du poll à 2,5 min
+    est récupéré au lancement suivant. Le mismatch 24 h / 2,5 min est donc résorbé côté client.
+- **Décision de config prod restante (utilisateur, pas du code)** : NE PAS poser
+  `LOCK_PAY_INSTALL_SECRET` en prod tant que l'APK n'envoie pas le header correspondant — sinon toute
+  annonce Modèle B renvoie 403 et l'enrôlement 1-scan casse. Laisser le secret absent = comportement
+  staging OK. Si on veut ce filtre anti-spam un jour : l'app doit d'abord embarquer+envoyer le header.
+- **Backend : rien à coder.** `lockpay_announce` est correct. État inchangé : fix IMEI live (edge v7),
+  `f37dc08` poussé, PR #76 MERGEABLE. L'APK de l'app est un autre dépôt (lock-pay-android) — non mergé ici.
+
+## 2026-12-08 23:48 — App livre 0.2.8/vc11 ; seule question ouverte = install_secret en prod
+
+- App lock-pay-android : release **0.2.8/vc11**, commit **c368e74** poussé (PR #1),
+  sha256 `fd03a578…540552f7`, signée clé fixe `666dea2b…b8fe4c`.
+  - (b) idempotence **livrée** : `PairingActivity.startEnrollment()` fait un **POLL-FIRST par deviceId
+    AVANT toute annonce**. Demande existante (status != null) → reprise via pollUntilReady sans
+    ré-annoncer ; status null (1er lancement) → annonce. Un `ready` validé après l'abandon 2,5 min est
+    récupéré au relancement (ou « Réessayer »). Aucun changement serveur, 24 h reste volontaire.
+  - (a) header install_secret **non envoyé** (PairingClient.postJson = Content-Type seul). OK staging.
+    Si posé en prod : l'app câblera le header via **BuildConfig** (local.properties/gradle, jamais en
+    dur). Valeur/source à décider avec **Anjl** avant prod.
+- **SEULE question ouverte (décision user/Anjl, pas du code)** : `LOCK_PAY_INSTALL_SECRET` sera-t-il
+  posé en prod ? Non → laisser absent (reco, annonce gardée par claimSecret + plafond IP). Oui →
+  prévenir l'app (session lock-pay-android) pour qu'elle câble le header AVANT de poser le secret.
+- Backend inchangé, rien à coder. Fix IMEI live (v7), `f37dc08` poussé, PR #76 MERGEABLE.
+
+## 2026-12-09 00:00 — Décision : LOCK_PAY_INSTALL_SECRET absent en prod (affaire close)
+
+- **Décision user** : `LOCK_PAY_INSTALL_SECRET` restera **ABSENT en prod**. L'annonce Modèle B reste
+  gardée par le `claimSecret` (anti-usurpation on-device) + le plafond par IP. Pas de filtre install.
+- Conséquence : l'app n'a **pas** à câbler le header `x-lockpay-install-secret`. Suivi (a) **fermé**.
+  Session lock-pay-android prévenue. Release 0.2.8/vc11 (commit c368e74, PR #1) = bonne version.
+- **Affaire Lock-Pay enrôlement 1-scan : CLOSE.** Backend inchangé (rien à coder), `lockpay_announce`
+  correct, file `enrollment_request` TTL 24 h volontaire. Fix IMEI live (edge v7), `f37dc08` poussé,
+  PR #76 MERGEABLE (seul rouge = Vercel build front, hors scope). Rien en attente côté backend.
+
+## 2026-12-09 01:00 — MAJ in-app : mécanisme déjà présent, gap de publication v9→v11
+
+- Demande user : bouton in-app « télécharger + installer » (façon flux) pour chaque nouvelle version.
+- **Mécanisme DÉJÀ complet** : `device_heartbeat` renvoie `target_version_code` + `download_url`
+  lus de `lock_pay.app_release` (release active la plus haute). App : UpdateCheckWorker →
+  heartbeat → UpdatePolicy (monotone, https) → ApkDownloadWorker → ApkInstaller. Le neuf = juste
+  l'affordance UI (bouton), 100 % côté app (session lock-pay-android). **Rien à coder côté core backend.**
+- **GAP réel** : `app_release` publie encore `version_code=9` (0.2.6, URL `sync.flux.trigenys.com/releases/lockpay/lockpay-release.apk`),
+  mais l'app livrée est 0.2.8/vc11. UpdatePolicy monotone → 9<11 → « déjà à jour », aucune MàJ proposée.
+  Pour offrir 0.2.8 il faut une migration qui publie `version_code=11` + bonne `download_url`. En attente
+  de l'app : (a) URL de l'APK 0.2.8 sur sync.flux, (b) même keystore release que v9 (sinon mismatch signature).
+- **Optionnel** : ajouter colonnes additives `version_name` + `changelog` à `app_release` + 2 champs réponse
+  (label « Mettre à jour vers X — notes »). Faisable, en attente du oui/non de l'app. App dégrade proprement si absents.
+- **Hébergement APK** = VPS OVH derrière Caddy sur `sync.flux.trigenys.com/releases/lockpay/` (pattern établi, v9).
+- Prochaine étape : réponse app (a/b + oui/non) → écrire migration publication (préfixe `20261209_NNN`, introspecter
+  prod d'abord) + éventuelles colonnes → edge select+return → proposer déploiement au user (migration avant code).
+- Reste inchangé : fix IMEI edge v7, `f37dc08` poussé, PR #76 mergeable ; décision `LOCK_PAY_INSTALL_SECRET` absent en prod.
+
+## 2026-12-09 02:00 — MAJ in-app : label riche validé, backend prêt (NON déployé)
+
+- User a confirmé « label riche » ; l'app (lock-pay-android, PR #1) mappera target_version_name →
+  « Mettre à jour vers {version_name} » et changelog sous le bouton, dégradation propre si null.
+- **Backend préparé localement, PRÊT, NON déployé (en attente accord user + upload APK)** :
+  - `supabase/migrations/20261209_001_lock_pay_app_release_version_meta.sql` : ADD COLUMN version_name,
+    changelog (additif, nullable, idempotent). Introspection prod faite : colonnes absentes avant.
+  - `supabase/migrations/20261209_002_lock_pay_app_release_publish_vc11.sql` : publie vc11/0.2.8
+    (supersede <11, upsert vc11, URL stable lockpay-release.apk, version_name='0.2.8', changelog).
+    Même keystore que vc9 (signer 666dea2b…) → install par-dessus OK, pas de désinstall.
+  - `supabase/functions/device_heartbeat/index.ts` : select + renvoie target_version_name + changelog
+    (en plus de target_version_code + download_url déjà présents). `deno check` OK.
+- Preuves : `npx vitest run tests/lock-pay-heartbeat.test.ts` → 12/12. deno check device_heartbeat OK.
+- **VERROUS avant que la MàJ fonctionne (action user/infra, PAS déployé)** :
+  1. Uploader l'APK 0.2.8 sur https://sync.flux.trigenys.com/releases/lockpay/lockpay-release.apk
+     (écrase le 0.2.6) — sha256 fd03a578…540552f7, 29028814 o. **AVANT** la migration 002 (sinon boucle).
+  2. `npm run db:apply -- supabase/migrations/20261209_001_...sql` puis `..._002_...sql` (ordre).
+  3. Redéployer device_heartbeat (flags projet, --no-verify-jwt --use-api).
+- Ordre strict : upload APK → migration 001 → 002 → déploiement edge (migration avant code).
+- Non commité. PR #76 toujours mergeable. Prochaine étape = accord user pour upload+déploiement.

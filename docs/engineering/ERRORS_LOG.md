@@ -966,3 +966,41 @@ critère avant capture ; les drapeaux booléens d'environnement passent par `isT
 - **Résolution** : Worker avec fichiers statiques (`wrangler.jsonc`, `cloudflare/worker.js`) : fichiers servis d'abord, code exécuté seulement sans fichier. Parité testée (`tests/cloudflare-miniapp-proxy.test.ts`).
 - **Prévention** : `docs/engineering/HEBERGEMENT.md` documente la parité Vercel/Cloudflare ; tout portage d'hébergement se teste en local (`wrangler dev`) sur `/`, une page pré-rendue, un asset, un asset absent et une route SPA avant déploiement.
 - **Leçon** : l'ordre de précédence règles/fichiers diffère d'un hébergeur à l'autre ; le vérifier dans la doc et en local, jamais par analogie.
+
+## 2026-11-28 — Lock-Pay : recherche hors ligne du code balayait tout l'axe du temps (timeout test)
+
+- **Symptôme** : `findValidUnlockCode` faisait timeout (>5 s) dans Vitest sur le cas « couvre les durées autorisées par défaut ».
+- **Cause racine** : borne basse de balayage `Math.min(0, lastCoveredUntilDay + 1)` = 0 pour un appareil neuf → ~20 000 jours × 3 durées ≈ 61 000 HMAC calculés par appel.
+- **Résolution** : fenêtre bornée autour de `nowDay` (`scanLowerBound = nowDay - maxDuration - slackDays`, `upperBound = nowDay + maxDuration + slackDays`). Hors fenêtre → `no_match`. Coût constant (≈ (2·maxDuration+2·slack)·|durées| HMAC).
+- **Prévention** : une recherche par force brute sur une dérivation cryptographique doit toujours être bornée par une fenêtre relative à l'instant courant, jamais à partir d'une constante absolue. Test de non-régression inclus (`tests/lock-pay-code.test.ts`).
+- **Leçon** : la validation hors ligne reproduit le calcul serveur sur une petite fenêtre temporelle ; l'anti-rejeu/expiration filtrent dans cette fenêtre, ils ne la dimensionnent pas.
+
+## 2026-12-08 — Lock-Pay : « Donnée invalide » à l'enrôlement (edge enroll_device obsolète en prod)
+
+- **Symptôme** : enrôlement Telegram live échoue après confirmation du nombre de tranches : « ❌ Donnée invalide. Recommencez l'enrôlement. »
+- **Cause racine** : écart d'ordre de déploiement. Le bot (`telegram-bot-entry`) a été redéployé sans l'étape `customer_ref` (référence désormais auto-générée par la base, DEFAULT `LPE-####` + séquence `lock_pay.device_ref_seq`, migration `20261208_001` appliquée). Mais l'edge `enroll_device` déployée en prod était restée l'ANCIENNE version (v5) qui exigeait encore `customer_ref` : le bot n'en envoyant plus → `customer_ref_invalid` (400) → mappé en « Donnée invalide » (`mapEnrollError`). DB + code worktree corrects ; seul l'edge déployé était désynchronisé.
+- **Résolution** : redéploiement de `enroll_device` (→ v6) avec les flags projet. Preuve : bump v5→v6, DB DEFAULT+séquence confirmés par introspection prod, 20/20 vitest (`telegram-lockpay-enroll*`). Confirmation end-to-end live = à refaire par le staff sur Telegram.
+- **Prévention** : un changement de contrat entre le bot et une edge appelée (champ retiré du body) impose de redéployer LES DEUX fonctions dans le même lot — redéployer `telegram-bot-entry` ne redéploie PAS `enroll_device`. Checklist déploiement Lock-Pay : lister les edges appelées par le flux modifié et les redéployer ensemble ; vérifier la version live de chacune après coup.
+- **Leçon** : deux Edge Functions se déploient indépendamment ; un contrat partagé (forme du body) n'est garanti que si les deux côtés sont à la même version déployée, pas seulement à la même version git.
+
+## 2026-12-08 (correctif) — Lock-Pay « Donnée invalide » : la vraie cause était l'IMEI vide, pas l'edge stale
+
+**Rectification de l'entrée « 2026-12-08 — Lock-Pay : "Donnée invalide" » (théorie edge stale/customer_ref) : FAUSSE.**
+Le redéploiement de `enroll_device` n'avait rien changé — l'erreur persistait (confirmé KO + captures).
+
+- **Symptôme** : à l'étape « Confirmer l'enrôlement » sur Telegram, « ❌ Donnée invalide. Recommencez l'enrôlement »,
+  alors que l'écran de confirmation affichait des données valides (client, modèle, total, tranches). IMEI affiché « — ».
+- **Cause racine** : `enroll_device/index.ts` validait l'IMEI de façon **inconditionnelle**. L'IMEI est pourtant
+  **optionnel** ; quand le staff le saute (`-`), le bot stocke `draft.imei = ""`. L'edge recevait `""` et
+  `validateImei("")` renvoie `{ok:false, error:"imei_invalid"}` (la chaîne vide n'est PAS un token de saut
+  `-`/skip/passer). → 400 `imei_invalid` → `mapEnrollError` ligne 844 → « Donnée invalide ». Tout enrôlement
+  **sans IMEI** échouait.
+- **Pourquoi la 1re théorie était fausse** : « Donnée invalide » couvre SIX codes de champ, pas seulement
+  `customer_ref`. Déduire `customer_ref` sans observer le code réel renvoyé était une supposition. Leçon :
+  ne pas conclure sur une cause tant qu'on n'a pas isolé le champ exact (ici, relecture ligne-à-ligne de la
+  séquence de validation de l'edge, faute d'accès aux logs/au secret opérateur pour curl direct).
+- **Résolution** : edge rend l'IMEI optionnel (ne valider que si non vide ; `""` ⇒ `imei: null`). Redéployée v7.
+- **Prévention vérifiable** : test `validateImei('')` doit être REJETÉ (`tests/lock-pay-enroll.test.ts`) — documente
+  que l'edge doit garder la chaîne vide en amont. Règle générale : une entrée **optionnelle** ne se valide que
+  si une valeur non vide est fournie (motif déjà en place pour `customer_ref`) ; ne jamais passer `""` à un
+  validateur de format strict.

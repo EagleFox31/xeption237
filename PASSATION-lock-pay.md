@@ -1782,3 +1782,12 @@ puis `... deploy telegram-bot-entry ...` (memes flags).
 
 Reste : rachat boutique staff (tranche 3) — hors scope Lock-Pay selon la doc (Smart Troc,
 `trade_in_requests`), question de cadrage posee au parent.
+
+## 2026-12-09 11:30 — Echeancier personnalise (#1 bis) : commit + push + deploy
+
+Commit **bb87ff5** sur `claude/lock-pay-backend-01b66c`, **pousse** sur origin (PR #76).
+Edge **enroll_device** et bot **telegram-bot-entry** **redeployes** (projet tawnusmfyvugqczaydat,
+flags standards --no-verify-jwt --use-api). L'echeancier personnalise (dates + montants libres a
+l'enrolement, gate Direction) est donc **en prod**. Preuve : vitest 19/19 (nouveau fichier) + 52/52
+enrolement existant, diff UTF-8 propre. Reste : rachat boutique staff (tranche 3) — hors scope
+Lock-Pay selon la doc (Smart Troc), question de cadrage posee au parent.

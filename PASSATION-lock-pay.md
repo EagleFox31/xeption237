@@ -1587,3 +1587,28 @@ L'entrée précédente (redéploiement `enroll_device` v6 pour « edge stale exi
   + changelog. Appareils vc9/vc11 → MàJ par canal notif existant (ApkInstaller) ; une fois en vc12,
   bouton in-app gère les MàJ suivantes.
 - RESTE : test terrain (session Android prévenue) — bouton in-app + MàJ réelle sur appareil.
+
+## 2026-12-09 02:28 — Vérif distribution end-to-end OK (session Android)
+- GET public sans exécution sur l'URL servie : HTTP 200, Content-Length 29 033 634,
+  Content-Type application/vnd.android.package-archive, sha256 servi = 30db7a69… (byte-identique
+  au canonique), signer cert = 666dea2b… (keystore release), URL https acceptée par
+  UpdatePolicy.isSafeDownloadUrl. Pipeline sain : contrat + distribution.
+- Seul reste NON testable hors appareil = parcours on-device (carte « Mettre à jour vers 0.2.9 »,
+  progression, install un tap, autorisation) → test terrain Anjl : (1) bootstrap vc9/vc11 → vc12 par
+  notif ApkInstaller ; (2) en vc12, publier une version >12 → carte MàJ + changelog + barre + install.
+- Backend : LIVRÉ ET VÉRIFIÉ autant que possible hors appareil. Rien en attente côté backend.
+
+## 2026-12-09 06:15 — Version affichée dans le message Telegram « Installer l'app »
+- Besoin : la légende du QR d'installation (bot Telegram, menu direction → Lock-Pay → app) n'affichait
+  aucune version. Ajout d'une ligne **🏷️ Version <version_name> (build <version_code>)** sourcée depuis
+  la release active `lock_pay.app_release` (même source que `device_heartbeat`, DRY : pas de hardcode).
+- `supabase/functions/_shared/lockPayApp.ts` : nouvelle fonction pure `formatReleaseVersionLabel()` +
+  3e param optionnel `versionLabel` de `buildAppDownloadCaption()` (ligne omise si null/vide ; label
+  échappé via escapeHtml). Commentaire d'en-tête mis à jour 0.2.6/vc9 → 0.2.9/vc12.
+- `supabase/functions/telegram-bot-entry/index.ts` (handler `lp_app`) : lecture best-effort de la
+  release active (`version_code, version_name`), passée à la légende ; échec DB → ligne version omise,
+  QR quand même posté. Import de `formatReleaseVersionLabel`.
+- Tests : `tests/lock-pay-app.test.ts` étendu (label + ligne version + échappement + omission). `npx vitest run tests/lock-pay-app.test.ts` = 12/12 OK.
+- NON déployé, NON commité (attente feu vert user). Redéploiement requis après feu vert :
+  `npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+  (affichera « Version 0.2.9 (build 12) » tant que vc12 est la release active).

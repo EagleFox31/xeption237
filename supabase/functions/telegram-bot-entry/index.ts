@@ -109,7 +109,7 @@ import {
   type EnrollStep
 } from "../_shared/telegramLockPayEnroll.ts";
 import { qrPngBytes } from "../_shared/lockPayQr.ts";
-import { LOCK_PAY_APK_URL_DEFAULT, buildAppDownloadCaption } from "../_shared/lockPayApp.ts";
+import { LOCK_PAY_APK_URL_DEFAULT, buildAppDownloadCaption, formatReleaseVersionLabel } from "../_shared/lockPayApp.ts";
 import { handleDigestAckCallback } from "../_shared/telegramDigestAck.ts";
 import { handleOrderActionCallback, type OrderRpcAction } from "../_shared/telegramOrderActions.ts";
 
@@ -3847,10 +3847,29 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
       screen = deniedScreen();
     } else {
       const url = lockPayApkUrl();
+      // Version affichée = release active annoncée par device_heartbeat (source unique lock_pay.app_release).
+      // Best-effort : un échec de lecture omet juste la ligne version, le QR reste posté.
+      let versionLabel: string | null = null;
+      try {
+        const supabase = db();
+        if (supabase) {
+          const { data: release } = await supabase
+            .schema("lock_pay")
+            .from("app_release")
+            .select("version_code, version_name")
+            .eq("is_active", true)
+            .order("version_code", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          versionLabel = formatReleaseVersionLabel(release?.version_name, release?.version_code);
+        }
+      } catch (e) {
+        console.error("[lock_pay] app version lookup failed", (e as Error)?.message);
+      }
       let photoOk = true;
       try {
         const bytes = await qrPngBytes(url);
-        await sendPhoto(chatId, bytes, buildAppDownloadCaption(url, escapeHtml));
+        await sendPhoto(chatId, bytes, buildAppDownloadCaption(url, escapeHtml, versionLabel));
       } catch (e) {
         photoOk = false;
         console.error("[lock_pay] app QR sendPhoto failed", (e as Error)?.message);

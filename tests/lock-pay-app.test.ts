@@ -3,6 +3,7 @@ import {
   LOCK_PAY_APK_URL_DEFAULT,
   LOCK_PAY_APP_DOWNLOAD_CB,
   buildAppDownloadCaption,
+  formatReleaseVersionLabel,
 } from "../supabase/functions/_shared/lockPayApp";
 
 describe("lockPayApp — URL & callback", () => {
@@ -32,5 +33,44 @@ describe("buildAppDownloadCaption", () => {
 
   it("sans escapeHtml, renvoie l'URL telle quelle (défaut identité)", () => {
     expect(buildAppDownloadCaption("https://ex.test/app.apk")).toContain("https://ex.test/app.apk");
+  });
+
+  it("affiche la ligne version quand un label est fourni", () => {
+    const caption = buildAppDownloadCaption("https://ex.test/app.apk", (v) => v, "0.2.9 (build 12)");
+    expect(caption).toContain("Version 0.2.9 (build 12)");
+  });
+
+  it("omet la ligne version quand le label est null ou vide", () => {
+    expect(buildAppDownloadCaption("https://ex.test/app.apk", (v) => v, null)).not.toContain("Version");
+    expect(buildAppDownloadCaption("https://ex.test/app.apk", (v) => v, "  ")).not.toContain("Version");
+  });
+
+  it("échappe le label de version (pas d'injection HTML)", () => {
+    const esc = (v: string) => v.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const caption = buildAppDownloadCaption("https://ex.test/app.apk", esc, "<b>x");
+    expect(caption).toContain("Version &lt;b&gt;x");
+    expect(caption).not.toContain("Version <b>x");
+  });
+});
+
+describe("formatReleaseVersionLabel", () => {
+  it("combine version_name et version_code", () => {
+    expect(formatReleaseVersionLabel("0.2.9", 12)).toBe("0.2.9 (build 12)");
+  });
+
+  it("version_name seul", () => {
+    expect(formatReleaseVersionLabel("0.2.9", null)).toBe("0.2.9");
+    expect(formatReleaseVersionLabel("0.2.9")).toBe("0.2.9");
+  });
+
+  it("version_code seul", () => {
+    expect(formatReleaseVersionLabel(null, 12)).toBe("build 12");
+    expect(formatReleaseVersionLabel("  ", 12)).toBe("build 12");
+  });
+
+  it("renvoie null quand rien d'exploitable", () => {
+    expect(formatReleaseVersionLabel(null, null)).toBeNull();
+    expect(formatReleaseVersionLabel("", undefined)).toBeNull();
+    expect(formatReleaseVersionLabel("0.2.9", Number.NaN)).toBe("0.2.9");
   });
 });

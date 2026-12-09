@@ -12,7 +12,7 @@
 /**
  * URL stable, publique, HTTPS de l'APK Lock-Pay.
  *
- * Build RELEASE signé 0.2.6 (versionCode 9) — aligné sur la release active `lock_pay.app_release`
+ * Build RELEASE signé 0.2.9 (versionCode 12) — aligné sur la release active `lock_pay.app_release`
  * annoncée par `device_heartbeat`. Transition depuis un ancien build DEBUG = désinstallation manuelle
  * unique (signatures différentes), pré-prod. Pour changer d'URL sans redéploiement : env `LOCK_PAY_APK_URL`.
  */
@@ -23,16 +23,42 @@ export const LOCK_PAY_APK_URL_DEFAULT =
 export const LOCK_PAY_APP_DOWNLOAD_CB = "nav:lp_app";
 
 /**
- * Légende postée sous le QR : étapes d'installation + rappel « sources inconnues » + URL cliquable.
- * Ne contient aucune donnée sensible (l'URL est publique par conception). `escapeHtml` est injecté
- * pour neutraliser une URL mal formée avant affichage HTML Telegram.
+ * Libellé de version lisible à afficher sous le QR, dérivé de la release active
+ * `lock_pay.app_release` (même source que `device_heartbeat`). Les deux champs sont optionnels :
+ * - version_name + version_code → « 0.2.9 (build 12) »
+ * - version_name seul           → « 0.2.9 »
+ * - version_code seul           → « build 12 »
+ * - aucun des deux              → null (la légende omet alors la ligne version)
+ */
+export function formatReleaseVersionLabel(
+  versionName?: string | null,
+  versionCode?: number | null,
+): string | null {
+  const name = (versionName ?? "").trim();
+  const code =
+    typeof versionCode === "number" && Number.isFinite(versionCode) ? versionCode : null;
+  if (name && code !== null) return `${name} (build ${code})`;
+  if (name) return name;
+  if (code !== null) return `build ${code}`;
+  return null;
+}
+
+/**
+ * Légende postée sous le QR : version publiée + étapes d'installation + rappel « sources inconnues »
+ * + URL cliquable. Ne contient aucune donnée sensible (l'URL est publique par conception).
+ * `escapeHtml` est injecté pour neutraliser URL/version mal formées avant affichage HTML Telegram.
+ * `versionLabel` null/vide → ligne version omise (la légende reste correcte).
  */
 export function buildAppDownloadCaption(
   url: string,
   escapeHtml: (value: string) => string = (v) => v,
+  versionLabel?: string | null,
 ): string {
+  const version = (versionLabel ?? "").trim();
+  const versionLine = version ? `🏷️ <b>Version ${escapeHtml(version)}</b>\n\n` : "";
   return (
     "📲 <b>Installer l'app Lock-Pay</b>\n\n" +
+    versionLine +
     "1. Sur le téléphone à équiper, scannez ce QR (ou ouvrez le lien ci-dessous).\n" +
     "2. À l'installation, autorisez les <b>sources inconnues</b> si Android le demande.\n\n" +
     `🔗 ${escapeHtml(url)}`

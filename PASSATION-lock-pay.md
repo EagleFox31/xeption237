@@ -1791,3 +1791,10 @@ flags standards --no-verify-jwt --use-api). L'echeancier personnalise (dates + m
 l'enrolement, gate Direction) est donc **en prod**. Preuve : vitest 19/19 (nouveau fichier) + 52/52
 enrolement existant, diff UTF-8 propre. Reste : rachat boutique staff (tranche 3) — hors scope
 Lock-Pay selon la doc (Smart Troc), question de cadrage posee au parent.
+
+## 2026-12-09 11:35 — Cadrage : rachat boutique (tranche 3) laisse a Smart Troc
+
+Decision du user : le rachat boutique staff (tranche 3) **n'est PAS traite cote Lock-Pay**. Il reste
+cote Smart Troc (`trade_in_requests`, autre session/dossier), conforme a la doc. Scope Lock-Pay de
+cette session **clos** : soft lock + enrolement (echeancier auto + personnalise) + encaissement
+(montant libre, prorata) + deblocage, tous en prod sur PR #76. Rien d'ouvert cote Lock-Pay.

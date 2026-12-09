@@ -132,6 +132,95 @@ export function splitInstallments(total: number, n: number, soldAt: Date): Insta
   return rows;
 }
 
+// ── Échéancier PERSONNALISÉ (dates + montants libres saisis par la Direction) ──
+//
+// `installment.due_date` (date NOT NULL) et `installment.amount_due_xaf` (numeric par ligne) autorisent
+// DÉJÀ un échéancier arbitraire : aucune migration de colonne n'est requise. La logique ci-dessous
+// valide un échéancier custom (dates distinctes et croissantes, montants entiers > 0, somme = total)
+// et parse la saisie opérateur « montant date » (une tranche par ligne). Pure (testable en Vitest).
+
+/** Borne de sûreté : un échéancier custom raisonnable ne dépasse pas ce nombre de tranches. */
+export const MAX_CUSTOM_INSTALLMENTS = 24;
+
+/** Résultat d'un (dé)codage d'échéancier custom : rangées validées, ou code d'erreur actionnable. */
+export interface ScheduleResult {
+  ok: boolean;
+  rows?: InstallmentRow[];
+  error?: string;
+}
+
+/**
+ * Valide une date ISO courte stricte `YYYY-MM-DD` (calendrier réel, pas de 2026-02-31).
+ * On reconstruit la date en UTC et on vérifie qu'elle se re-sérialise à l'identique.
+ */
+export function isValidScheduleDate(value: unknown): boolean {
+  const s = String(value ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/**
+ * Valide un échéancier custom DÉJÀ structuré (rangées `{due_date, amount_due_xaf}`) :
+ *  - 1 à MAX_CUSTOM_INSTALLMENTS lignes ;
+ *  - chaque `due_date` est une date ISO valide, >= jour de `soldAt`, et STRICTEMENT croissante
+ *    (pas deux tranches le même jour) ;
+ *  - chaque montant est un entier > 0 ;
+ *  - la somme des montants = `total` EXACTEMENT (ni perte ni dépassement).
+ * Partagée par l'edge (valide ce que le bot envoie) et le bot (prévisualise la saisie). `soldAt` injecté.
+ */
+export function validateCustomSchedule(rows: unknown, total: number, soldAt: Date): ScheduleResult {
+  if (!Number.isFinite(total) || total <= 0) return { ok: false, error: "total_invalid" };
+  if (!Array.isArray(rows) || rows.length === 0) return { ok: false, error: "schedule_empty" };
+  if (rows.length > MAX_CUSTOM_INSTALLMENTS) return { ok: false, error: "schedule_too_many" };
+
+  const soldDay = soldAt.toISOString().slice(0, 10);
+  const out: InstallmentRow[] = [];
+  let sum = 0;
+  let prevDue = "";
+  for (const r of rows) {
+    const due = String((r as { due_date?: unknown })?.due_date ?? "").trim();
+    const amount = Number((r as { amount_due_xaf?: unknown })?.amount_due_xaf);
+    if (!isValidScheduleDate(due)) return { ok: false, error: "schedule_date_invalid" };
+    if (due < soldDay) return { ok: false, error: "schedule_date_past" };
+    // Comparaison lexicographique sûre sur du YYYY-MM-DD (ordre = ordre chronologique).
+    if (prevDue && due <= prevDue) return { ok: false, error: "schedule_date_order" };
+    if (!Number.isInteger(amount) || amount <= 0) return { ok: false, error: "schedule_amount_invalid" };
+    out.push({ due_date: due, amount_due_xaf: amount });
+    sum += amount;
+    prevDue = due;
+  }
+  if (sum !== Math.round(total)) return { ok: false, error: "schedule_sum_mismatch" };
+  return { ok: true, rows: out };
+}
+
+/**
+ * Parse la saisie opérateur d'un échéancier custom : UNE tranche par ligne, « montant date ».
+ *  - La date est au format ISO `YYYY-MM-DD`, repérée n'importe où dans la ligne ;
+ *  - le reste de la ligne est le montant (mêmes formes que `parseAmountXaf` : « 50000 », « 50k »…) ;
+ *  - séparateurs tolérés entre montant et date : espace, tabulation, `@`, `=`, `:`, `,`, `;`.
+ * Les lignes vides sont ignorées. Le résultat est validé par `validateCustomSchedule` (somme = total,
+ * dates croissantes…). Renvoie les rangées validées ou un code d'erreur.
+ */
+export function parseCustomSchedule(text: string, total: number, soldAt: Date): ScheduleResult {
+  const lines = String(text ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return { ok: false, error: "schedule_empty" };
+
+  const rows: InstallmentRow[] = [];
+  for (const line of lines) {
+    const dateMatch = line.match(/(\d{4}-\d{2}-\d{2})/);
+    if (!dateMatch || dateMatch.index == null) return { ok: false, error: "schedule_line_invalid" };
+    const due = dateMatch[1];
+    const amountPart = (line.slice(0, dateMatch.index) + line.slice(dateMatch.index + due.length))
+      .replace(/[@=:,;]/g, " ")
+      .trim();
+    const amount = parseAmountXaf(amountPart);
+    if (amount == null) return { ok: false, error: "schedule_amount_invalid" };
+    rows.push({ due_date: due, amount_due_xaf: amount });
+  }
+  return validateCustomSchedule(rows, total, soldAt);
+}
+
 export interface ProvPayloadInput {
   deviceId: string;
   /** Chaîne base64url du secret (matériel de clé HMAC, utilisé verbatim côté app). */

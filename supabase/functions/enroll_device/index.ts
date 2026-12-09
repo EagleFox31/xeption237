@@ -22,6 +22,7 @@ import {
   isLikelyUuid,
   parseInstallmentCount,
   splitInstallments,
+  validateCustomSchedule,
   validateImei,
   validateModel,
   validateName,
@@ -52,6 +53,13 @@ interface EnrollBody {
   imei?: string;
   total_price_xaf?: number;
   installment_count?: number;
+  /**
+   * Échéancier PERSONNALISÉ (optionnel) : dates + montants libres saisis par la Direction via le bot.
+   * Si fourni ET valide, il prime sur `installment_count` (qui devient optionnel). Chaque ligne est
+   * insérée VERBATIM dans `lock_pay.installment`. Validé par `validateCustomSchedule` (dates valides,
+   * >= jour de vente, strictement croissantes ; montants entiers > 0 ; somme = total). Absent → split auto.
+   */
+  installments?: Array<{ due_date?: string; amount_due_xaf?: number }>;
   /**
    * Enrôlement « 2 scans » : UUID d'identité AFFICHÉ par le téléphone (QR LOCKPAY-DEVID1), repris
    * VERBATIM comme clé de l'appareil ET comme deviceId signé dans le HMAC. Absent → UUID généré ici
@@ -119,8 +127,29 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   const total = Number(body.total_price_xaf);
   if (!Number.isFinite(total) || total <= 0) return json({ error: "total_invalid" }, 400);
 
-  const count = parseInstallmentCount(body.installment_count);
-  if (count == null) return json({ error: "installment_count_invalid" }, 400);
+  // Date de vente : référence de l'échéancier (auto ou custom). Calculée AVANT la validation du
+  // calendrier custom (qui vérifie que les dates ne sont pas antérieures au jour de vente).
+  const soldAt = new Date();
+  const soldAtIso = soldAt.toISOString();
+
+  // ── Échéancier : custom (dates/montants libres) PRIME sur le split auto par `installment_count` ──
+  // `installment_count` ne devient obligatoire que SI aucun échéancier custom n'est fourni.
+  const hasCustomSchedule = Array.isArray(body.installments) && body.installments.length > 0;
+  let plannedRows: { due_date: string; amount_due_xaf: number }[];
+  let countForAudit: number;
+  if (hasCustomSchedule) {
+    const validated = validateCustomSchedule(body.installments, total, soldAt);
+    if (!validated.ok || !validated.rows) {
+      return json({ error: validated.error ?? "schedule_invalid" }, 400);
+    }
+    plannedRows = validated.rows;
+    countForAudit = validated.rows.length;
+  } else {
+    const count = parseInstallmentCount(body.installment_count);
+    if (count == null) return json({ error: "installment_count_invalid" }, 400);
+    plannedRows = splitInstallments(total, count, soldAt);
+    countForAudit = count;
+  }
 
   const digits = Number.isInteger(body.digits) ? Number(body.digits) : DEFAULT_CODE_DIGITS;
   const durations = Array.isArray(body.durations) && body.durations.length > 0
@@ -139,8 +168,6 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   // ── Génération du secret (jamais loggé) + chiffrement au repos ─────────────
   const rawSecret = crypto.getRandomValues(new Uint8Array(32)); // 32 octets de matériel de clé
   const deviceSecret = toBase64Url(rawSecret); // chaîne base64url = clé HMAC utilisée verbatim
-  const soldAt = new Date();
-  const soldAtIso = soldAt.toISOString();
 
   let encrypted: string;
   try {
@@ -150,7 +177,7 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
     return json({ error: "encrypt_failed" }, 500);
   }
 
-  const installments = splitInstallments(total, count, soldAt).map((row) => ({
+  const installments = plannedRows.map((row) => ({
     device_id: deviceId,
     due_date: row.due_date,
     amount_due_xaf: row.amount_due_xaf,
@@ -234,7 +261,8 @@ globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
       new_status: "active",
       // android_release / app_version : traçabilité support/dashboard (pas de colonne dédiée en phase 0).
       detail: {
-        installment_count: count,
+        installment_count: countForAudit,
+        custom_schedule: hasCustomSchedule,
         total_price_xaf: total,
         durations,
         digits,

@@ -25,8 +25,10 @@ import { formatXaf, maskImei } from "./telegramLockPay.ts";
 import {
   generatePairCode,
   INSTALLMENT_COUNT_CHOICES,
+  type InstallmentRow,
   PAIR_PAYLOAD_PREFIX,
   parseAmountXaf,
+  parseCustomSchedule,
   parseDeviceIdentity,
   parseInstallmentCount,
   splitInstallments,
@@ -43,13 +45,14 @@ export type EnrollStep =
   | "imei"
   | "total"
   | "count"
+  | "schedule"
   | "confirm";
 
 /** Marqueur caché en fin de prompt force_reply → permet de router la réponse vers la bonne étape. */
 const LPE_TAG_PREFIX = "#LPE:";
 
 /** Étapes texte valides pour le tag (count/confirm passent par des boutons, pas par une réponse). */
-const TEXT_STEPS: EnrollStep[] = ["identity", "customer_name", "model", "imei", "total"];
+const TEXT_STEPS: EnrollStep[] = ["identity", "customer_name", "model", "imei", "total", "schedule"];
 
 /** Valeurs tapées par l'opérateur pour sauter le scan d'identité et saisir à la main. */
 const SKIP_IDENTITY_TOKENS = new Set(["-", "skip", "passer", "manuel", "manuelle"]);
@@ -87,6 +90,11 @@ interface EnrollDraft {
   imei?: string;
   total_price_xaf?: number;
   installment_count?: number;
+  /**
+   * Échéancier PERSONNALISÉ (optionnel) : dates + montants libres saisis par la Direction. Présent →
+   * prime sur `installment_count` et est envoyé verbatim à l'edge `enroll_device`. Aucune donnée secrète.
+   */
+  installments?: InstallmentRow[];
   /** Enrôlement « 2 scans » : UUID d'identité proposé par le téléphone, repris VERBATIM. */
   device_id?: string;
   /** Informatif (support/dashboard), issu du QR d'identité (2 scans) ou de l'annonce (appairage-push). */
@@ -130,7 +138,7 @@ function serviceUnavailable(deps: EnrollDeps): Screen {
 
 /** Détecte une réponse à un prompt d'enrôlement et renvoie l'étape concernée (ou null). */
 export function parseLpeTag(text: string): EnrollStep | null {
-  const match = String(text ?? "").match(/#LPE:(identity|customer_name|model|imei|total)\s*$/);
+  const match = String(text ?? "").match(/#LPE:(identity|customer_name|model|imei|total|schedule)\s*$/);
   return match ? (match[1] as EnrollStep) : null;
 }
 
@@ -592,8 +600,50 @@ export async function handleEnrollReply(
       await saveDraft(deps, staff.telegram_user_id, "count", draft);
       return screenCountPicker(amount, deps);
     }
+    case "schedule": {
+      if (typeof draft.total_price_xaf !== "number") {
+        return serviceUnavailable(deps);
+      }
+      const parsed = parseCustomSchedule(value, draft.total_price_xaf, new Date());
+      if (!parsed.ok || !parsed.rows) {
+        return promptScreen(
+          "schedule",
+          scheduleErrorMessage(parsed.error, draft.total_price_xaf) +
+            "\n\nRéessayez : <b>une tranche par ligne</b>, <code>montant date</code> (<code>AAAA-MM-JJ</code>).",
+          "50000 2026-12-20",
+        );
+      }
+      draft.installments = parsed.rows;
+      draft.installment_count = parsed.rows.length;
+      await saveDraft(deps, staff.telegram_user_id, "confirm", draft);
+      return buildEnrollConfirmScreen(draft, deps);
+    }
     default:
       return serviceUnavailable(deps);
+  }
+}
+
+/** Message FR actionnable pour un code d'erreur d'échéancier custom (parseCustomSchedule). */
+function scheduleErrorMessage(code: string | undefined, total: number): string {
+  switch (code) {
+    case "schedule_empty":
+      return "❌ Aucune tranche lue. Saisissez au moins une ligne.";
+    case "schedule_too_many":
+      return "❌ Trop de tranches (24 maximum).";
+    case "schedule_line_invalid":
+      return "❌ Ligne illisible : chaque ligne doit contenir une date <code>AAAA-MM-JJ</code>.";
+    case "schedule_date_invalid":
+      return "❌ Date invalide. Format attendu : <code>AAAA-MM-JJ</code> (ex. 2026-12-20).";
+    case "schedule_date_past":
+      return "❌ Une date est antérieure à aujourd'hui.";
+    case "schedule_date_order":
+      return "❌ Les dates doivent être strictement croissantes (pas deux fois la même).";
+    case "schedule_amount_invalid":
+      return "❌ Montant invalide : un entier &gt; 0 par tranche (ex. 50000 ou 50k).";
+    case "schedule_sum_mismatch":
+      return `❌ La somme des tranches doit faire exactement le total (<b>${formatXaf(total)}</b>).`;
+    default:
+      return "❌ Échéancier non reconnu.";
   }
 }
 
@@ -612,13 +662,48 @@ function screenCountPicker(total: number, deps: EnrollDeps): Screen {
   }
   if (rowBuf.length > 0) buttons.push(rowBuf);
 
+  const customCb = "nav:lpe_custom";
+  const customRow = deps.cbFits(customCb)
+    ? [[{ text: "✍️ Personnaliser l'échéancier", callback_data: customCb }]]
+    : [];
+
   return {
     text:
       "Étape 5/5 — <b>Nombre de tranches</b>\n\n" +
       `Prix total : <b>${formatXaf(total)}</b>\n` +
-      "Les échéances tombent tous les 30 jours (1ʳᵉ à +30 j). La dernière ajuste l'arrondi.",
-    reply_markup: { inline_keyboard: [...buttons, [lpBack], deps.homeRow] },
+      "Les échéances tombent tous les 30 jours (1ʳᵉ à +30 j). La dernière ajuste l'arrondi.\n\n" +
+      "Ou touchez <b>✍️ Personnaliser l'échéancier</b> pour fixer vos propres dates et montants.",
+    reply_markup: { inline_keyboard: [...buttons, ...customRow, [lpBack], deps.homeRow] },
   };
+}
+
+/**
+ * Invite à saisir un échéancier PERSONNALISÉ : une tranche par ligne, « montant date » (date ISO).
+ * force_reply + tag `#LPE:schedule`. La réponse est parsée par `parseCustomSchedule` et doit sommer au total.
+ */
+export async function screenCustomSchedulePrompt(
+  staff: StaffMember,
+  deps: EnrollDeps,
+): Promise<Screen> {
+  if (!deps.supabase) return serviceUnavailable(deps);
+  const draft = await loadDraft(deps, staff.telegram_user_id);
+  if (!draft || typeof draft.total_price_xaf !== "number") {
+    return {
+      text: "⏳ Session d'enrôlement expirée. Touchez à nouveau « ➕ Enrôler un appareil ».",
+      reply_markup: { inline_keyboard: [[lpBack], deps.homeRow] },
+    };
+  }
+  await saveDraft(deps, staff.telegram_user_id, "schedule", draft);
+  return promptScreen(
+    "schedule",
+    "✍️ <b>Échéancier personnalisé</b>\n\n" +
+      `Prix total à répartir : <b>${formatXaf(draft.total_price_xaf)}</b>\n\n` +
+      "Saisissez <b>une tranche par ligne</b>, au format <code>montant date</code> " +
+      "(date en <code>AAAA-MM-JJ</code>), par exemple :\n" +
+      "<code>50000 2026-12-20\n45000 2027-01-20\n40000 2027-02-20</code>\n\n" +
+      "Dates croissantes, montants entiers &gt; 0, et la <b>somme doit faire le total</b>.",
+    "50000 2026-12-20",
+  );
 }
 
 // ── Écran de confirmation (après choix du nombre de tranches) ─────────────────
@@ -647,15 +732,34 @@ export async function screenEnrollConfirm(
     };
   }
 
+  // Choix d'un nombre de tranches → split auto : on efface tout échéancier custom précédemment saisi.
   draft.installment_count = count;
+  draft.installments = undefined;
   await saveDraft(deps, staff.telegram_user_id, "confirm", draft);
 
+  return buildEnrollConfirmScreen(draft, deps);
+}
+
+/**
+ * Construit l'écran de confirmation à partir du brouillon (récap + échéancier + bouton Confirmer).
+ * Échéancier affiché = `draft.installments` (custom) s'il existe, sinon le split auto par `installment_count`.
+ * Suppose le brouillon déjà validé (client, modèle, total, échéancier) et persisté à l'étape `confirm`.
+ */
+function buildEnrollConfirmScreen(draft: EnrollDraft, deps: EnrollDeps): Screen {
   const esc = deps.escapeHtml;
-  const schedule = splitInstallments(draft.total_price_xaf, count, new Date());
+  const total = draft.total_price_xaf as number;
+  const schedule = draft.installments && draft.installments.length > 0
+    ? draft.installments
+    : splitInstallments(total, draft.installment_count as number, new Date());
+  const count = schedule.length;
+  const custom = !!(draft.installments && draft.installments.length > 0);
   const scheduleLines = schedule
     .map((row, i) => `  ${i + 1}. ${esc(row.due_date)} — <b>${formatXaf(row.amount_due_xaf)}</b>`)
     .join("\n");
   const imeiLine = draft.imei ? `\n📟 IMEI : <code>${esc(maskImei(draft.imei))}</code>` : "\n📟 IMEI : —";
+  const trancheLine = custom
+    ? `📆 Tranches : <b>${count}</b> (échéancier personnalisé)`
+    : `📆 Tranches : <b>${count}</b> · échéances tous les 30 j`;
 
   const confirmCb = "nav:lpe_go";
   const confirmRow = deps.cbFits(confirmCb)
@@ -665,11 +769,12 @@ export async function screenEnrollConfirm(
   return {
     text:
       "🧾 <b>Confirmer l'enrôlement</b>\n\n" +
-      `👤 Client : <b>${esc(draft.customer_name)}</b>\n` +
-      `📱 Modèle : <b>${esc(draft.model)}</b>` +
+      `👤 Client : <b>${esc(draft.customer_name as string)}</b>\n` +
+      `📱 Modèle : <b>${esc(draft.model as string)}</b>` +
       imeiLine +
-      `\n💰 Total : <b>${formatXaf(draft.total_price_xaf)}</b>\n` +
-      `📆 Tranches : <b>${count}</b> · durées de déblocage ${(DEFAULT_ALLOWED_DURATIONS as readonly number[]).join("/")} j · code ${DEFAULT_CODE_DIGITS} chiffres\n\n` +
+      `\n💰 Total : <b>${formatXaf(total)}</b>\n` +
+      trancheLine +
+      ` · durées de déblocage ${(DEFAULT_ALLOWED_DURATIONS as readonly number[]).join("/")} j · code ${DEFAULT_CODE_DIGITS} chiffres\n\n` +
       "<b>Échéancier :</b>\n" +
       scheduleLines +
       "\n\nUn QR de provisioning sera affiché — à faire scanner par l'app sur l'appareil.",
@@ -722,6 +827,8 @@ export async function actionEnrollConfirm(
         imei: draft.imei ?? "",
         total_price_xaf: draft.total_price_xaf,
         installment_count: draft.installment_count,
+        // Échéancier personnalisé (si saisi) : prime sur installment_count, revalidé par l'edge.
+        installments: draft.installments ?? undefined,
         // Enrôlement « 2 scans » : deviceId repris verbatim (absent → l'edge en génère un).
         device_id: draft.device_id ?? undefined,
         android_release: draft.android_release ?? undefined,
@@ -842,6 +949,15 @@ export function mapEnrollError(status: number, errorCode?: string): string {
     case "total_invalid":
     case "installment_count_invalid":
       return "❌ Donnée invalide. Recommencez l'enrôlement.";
+    case "schedule_empty":
+    case "schedule_too_many":
+    case "schedule_line_invalid":
+    case "schedule_date_invalid":
+    case "schedule_date_past":
+    case "schedule_date_order":
+    case "schedule_amount_invalid":
+    case "schedule_sum_mismatch":
+      return "❌ Échéancier personnalisé invalide. Recommencez la saisie des tranches.";
     case "device_id_invalid":
       return "❌ Identifiant d'appareil invalide. Rescannez le QR d'identité (LOCKPAY-DEVID1).";
     case "unauthorized":

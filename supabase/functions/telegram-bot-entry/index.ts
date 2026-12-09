@@ -106,6 +106,7 @@ import {
   screenEnrollResume as screenEnrollResumeExt,
   handleEnrollReply as handleEnrollReplyExt,
   screenEnrollConfirm as screenEnrollConfirmExt,
+  screenCustomSchedulePrompt as screenCustomSchedulePromptExt,
   actionEnrollConfirm as actionEnrollConfirmExt,
   screenEnrollAttach as screenEnrollAttachExt,
   actionEnrollReject as actionEnrollRejectExt,
@@ -3220,6 +3221,8 @@ const handleEnrollReply = (staff: StaffMember, step: EnrollStep, text: string) =
   handleEnrollReplyExt(staff, step, text, enrollDeps());
 const screenEnrollConfirm = (staff: StaffMember, countRaw: string) =>
   screenEnrollConfirmExt(staff, countRaw, enrollDeps());
+const screenCustomSchedulePrompt = (staff: StaffMember) =>
+  screenCustomSchedulePromptExt(staff, enrollDeps());
 const actionEnrollConfirm = (staff: StaffMember) => actionEnrollConfirmExt(staff, enrollDeps());
 const screenEnrollAttach = (staff: StaffMember, deviceId: string) =>
   screenEnrollAttachExt(staff, deviceId, enrollDeps());
@@ -3982,6 +3985,14 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
   } else if (action === "lpe_n") {
     // Choix du nombre de tranches → écran de confirmation (boutons inline, edit possible).
     screen = staff.rank >= RANK_DIRECTION ? await screenEnrollConfirm(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lpe_custom") {
+    // Échéancier personnalisé : prompt force_reply en NOUVEAU message (tag #LPE:schedule) → saisie libre.
+    if (staff.rank >= RANK_DIRECTION) {
+      const s = await screenCustomSchedulePrompt(staff);
+      await telegram("sendMessage", { chat_id: chatId, text: s.text, parse_mode: "HTML", reply_markup: s.reply_markup });
+      return;
+    }
+    screen = deniedScreen();
   } else if (action === "lpe_go") {
     // Confirmation finale : crée l'appareil (edge) puis poste le QR (Option A), avant le récap.
     if (staff.rank < RANK_DIRECTION) {

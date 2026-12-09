@@ -1742,3 +1742,43 @@ telegramLockPay.ts + lockPayProration.ts). Saisie d'un montant libre à l'encais
 cumulatifs, prorata des jours sur l'incrément) donc **en prod** côté bot. Preuve : vitest 60/60 OK,
 routeur type-clean (13 erreurs deno pré-existantes hors plages éditées). Reste : échéances à dates
 custom (#1 bis), rachat boutique staff (tranche 3).
+
+## 2026-12-09 11:24 — Echeancier personnalise a l'enrolement (#1 bis) : implemente, NON deploye
+
+Fonctionnalite #1 bis livree : la Direction peut fixer ses propres dates ET montants de tranches a
+l'enrolement, au lieu de l'espacement auto 30 j. Aucune migration (la colonne `installment.due_date`
+= `date NOT NULL` et `amount_due_xaf` par ligne supportaient deja dates + montants libres).
+
+4 fichiers touches (branche `claude/lock-pay-backend-01b66c`, PR #76), +259 lignes :
+- `_shared/lockPayEnroll.ts` (+89, module PUR, zero import distant) : `MAX_CUSTOM_INSTALLMENTS=24`,
+  `isValidScheduleDate`, `validateCustomSchedule(rows,total,soldAt)`, `parseCustomSchedule(text,...)`.
+  Saisie "montant date" une tranche/ligne (separateurs @ = : , ; toleres, suffixe k). Regles :
+  somme === total, dates strictement croissantes, chacune >= jour de vente, montants entiers > 0.
+  Codes d'erreur : total_invalid, schedule_empty/too_many/date_invalid/date_past/date_order/
+  amount_invalid/sum_mismatch/line_invalid.
+- `enroll_device/index.ts` (+40, l'edge = source autoritaire du split) : `EnrollBody.installments?[]` ;
+  si present+non vide -> `validateCustomSchedule` (revalide, defense en profondeur), sinon
+  `parseInstallmentCount`+`splitInstallments`. `soldAt` remonte avant la validation (rejet date passee).
+  Audit `detail.custom_schedule`.
+- `_shared/telegramLockPayEnroll.ts` (+134) : bouton "Personnaliser l'echeancier" (nav:lpe_custom) sur
+  le screen compte, step force_reply `schedule` (#LPE:schedule), `screenCustomSchedulePrompt`,
+  `buildEnrollConfirmScreen` (affiche "echeancier personnalise" vs "tous les 30 j"), parse+revalide a
+  la saisie, POST body `installments`. L'echeancier custom PRIME sur installment_count ; choisir un
+  compte efface `draft.installments`.
+- `telegram-bot-entry/index.ts` (+11) : import `screenCustomSchedulePromptExt`, wrapper local,
+  branche dispatch `lpe_custom` (gate Direction). Le reply `schedule` route via regex + TEXT_STEPS.
+
+Preuve : `npx vitest run tests/lock-pay-custom-schedule.test.ts` = **19/19 OK** (nouveau fichier,
+a faire `git add -f` car tests/ gitignore) ; `tests/lock-pay-enroll.test.ts` +
+`telegram-lockpay-enroll(-modelb).test.ts` = **52/52 OK** (zero regression). Diff UTF-8 propre.
+`deno check` du bot/edge : seules erreurs = globals Deno + 2 TS2322 pre-existantes (enroll_device
+l.111/124, customer_ref/imei, commits fe7f465/f37dc08), aucune dans mes plages editees.
+
+NON deploye, NON commite, branche non poussee (attente feu vert). Ordre de deploiement : l'edge
+`enroll_device` AVANT le bot (le bot envoie `installments[]`, l'edge doit savoir le lire ; en pratique
+l'edge l'ignore si absent donc l'ordre est souple, mais deployer l'edge d'abord par securite) :
+`npx supabase functions deploy enroll_device --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+puis `... deploy telegram-bot-entry ...` (memes flags).
+
+Reste : rachat boutique staff (tranche 3) — hors scope Lock-Pay selon la doc (Smart Troc,
+`trade_in_requests`), question de cadrage posee au parent.

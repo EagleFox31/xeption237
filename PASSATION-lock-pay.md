@@ -1733,3 +1733,12 @@ NON déployé, NON commité, branche non poussée (attente feu vert). `tests/` g
 suivi (`tests/telegram-lockpay.test.ts` modifié, pas de nouveau fichier). Redéploiement après feu vert :
 `npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
 Reste : échéances custom dates (#1 bis), rachat boutique staff (tranche 3).
+
+## 2026-12-09 10:00 — Encaissement montant libre : commit + push + deploy
+
+Suite du gap #1. Commit **97a4a6c** sur `claude/lock-pay-backend-01b66c`, **poussé** sur origin
+(PR #76). `telegram-bot-entry` **redéployé** (projet tawnusmfyvugqczaydat, bundle inclut
+telegramLockPay.ts + lockPayProration.ts). Saisie d'un montant libre à l'encaissement (acomptes
+cumulatifs, prorata des jours sur l'incrément) donc **en prod** côté bot. Preuve : vitest 60/60 OK,
+routeur type-clean (13 erreurs deno pré-existantes hors plages éditées). Reste : échéances à dates
+custom (#1 bis), rachat boutique staff (tranche 3).

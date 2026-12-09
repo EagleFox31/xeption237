@@ -1649,3 +1649,10 @@ Pas de migration (aucun schéma touché). NON déployé, NON commité, branche n
 Redéploiement requis après feu vert :
 `npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
 Prorata (#2) et montants/dates d'échéances custom (#1) restent à faire.
+
+## 2026-12-09 08:48 — Deblocage post-paiement : commit + push + deploy
+
+Suite de l'entree 08:45. Commit **91b6dad** sur `claude/lock-pay-backend-01b66c`, **pousse** sur origin
+(PR #76). `telegram-bot-entry` **redeploye** (exit 0, project tawnusmfyvugqczaydat). Les 2 boutons de
+deblocage (distant / code hors ligne) sont donc en prod cote bot. notify_device inchange (deja deploye).
+Reste a faire : prorata jours (#2) et echeances custom montants/dates (#1).

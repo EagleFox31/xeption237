@@ -4,9 +4,11 @@ const Deno = globalThis.Deno;
 import {
   fetchWithTimeout,
   isOrderPaymentReference,
+  isSubscriptionReference,
   mapCampayStatus,
   patchOrderPaymentPaid,
   patchTrocPayment,
+  relaySubscriptionCallback,
 } from '../_shared/orderPayment.ts';
 
 export {};
@@ -49,6 +51,25 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: 'missing_reference' }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 400,
+      });
+    }
+
+    if (isSubscriptionReference(externalRef)) {
+      const relayed = await relaySubscriptionCallback(
+        Deno.env.get('TRIGENYS_SUBSCRIPTION_WEBHOOK_URL')?.trim() ?? '',
+        webhookKey,
+        event,
+      );
+      if (!relayed) {
+        console.warn('[payment-webhook] subscription relay failed', { externalRef });
+        return new Response(JSON.stringify({ error: 'relay_failed' }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          status: 502,
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, relayed: true }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200,
       });
     }
 

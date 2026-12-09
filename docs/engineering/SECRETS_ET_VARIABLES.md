@@ -80,6 +80,7 @@ ton `.env`.
 | `IMEI_INFO_API_KEY` | vérification IMEI de base | dash.imei.info |
 | `IMEI_PREMIUM_API_KEY` | contrôle blacklist mondial | imeicheck.net |
 | `CAMPAY_API_TOKEN` · `CAMPAY_BASE_URL` · `CAMPAY_WEBHOOK_KEY` | paiement Mobile Money | tableau de bord Campay |
+| `TRIGENYS_SUBSCRIPTION_WEBHOOK_URL` | relais des retours CamPay `TRGSUB-` (abonnements Trigenys) vers le service de paiement Trigenys ; sans elle, ces retours répondent 502 et CamPay renvoie | URL `/webhooks/campay` du service de paiement Trigenys |
 | `CRON_SECRET` | protège les endpoints déclenchés par cron | valeur que tu choisis |
 | `TELEGRAM_BOT_TOKEN` · `TELEGRAM_CHAT_ID` | relais des notifications staff vers le groupe Telegram (`notify-staff`) | BotFather / id du groupe |
 | `TELEGRAM_EVENT_TYPES` | facultatif — liste `a,b,c` des types relayés sur Telegram ; **absent = tous les types de `DEFAULT_STAFF_EVENT_TYPES`** (dont `daily_digest`). S'il est défini, y ajouter `daily_digest` sinon le bilan du jour n'est jamais envoyé | valeur que tu choisis |

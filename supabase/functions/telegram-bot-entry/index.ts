@@ -95,6 +95,9 @@ import {
   actionLockPayBlock as actionLockPayBlockExt,
   screenLockPayMarkPaidConfirm as screenLockPayMarkPaidConfirmExt,
   actionLockPayMarkPaid as actionLockPayMarkPaidExt,
+  screenLockPayMarkPaidAmountPrompt,
+  handleLockPayAmountReply as handleLockPayAmountReplyExt,
+  parseLppTag,
   type LockPayDeps
 } from "../_shared/telegramLockPay.ts";
 import {
@@ -3193,6 +3196,8 @@ const screenLockPayMarkPaidConfirm = (staff: StaffMember, installmentId: string)
   screenLockPayMarkPaidConfirmExt(staff, installmentId, lockPayDeps());
 const actionLockPayMarkPaid = (staff: StaffMember, installmentId: string) =>
   actionLockPayMarkPaidExt(staff, installmentId, lockPayDeps());
+const handleLockPayAmountReply = (staff: StaffMember, installmentId: string, rawText: string) =>
+  handleLockPayAmountReplyExt(staff, installmentId, rawText, lockPayDeps());
 
 // Enrôlement guidé (Option A : QR affiché in-chat). L'Edge Function enroll_device détient la clé AES
 // et génère/chiffre le device_secret ; le bot ne fait que piloter la saisie et poster le QR.
@@ -3920,6 +3925,15 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
   } else if (action === "lp_payc") {
     // Exécution de l'encaissement + recalcul du statut appareil, tracé.
     screen = staff.rank >= RANK_DIRECTION ? await actionLockPayMarkPaid(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lp_payx") {
+    // Saisie d'un montant libre : prompt force_reply en NOUVEAU message (editMessageText ne porte
+    // pas ForceReply) — on ne passe donc pas par renderScreen.
+    if (staff.rank >= RANK_DIRECTION) {
+      const s = screenLockPayMarkPaidAmountPrompt(parts[2] ?? "");
+      await telegram("sendMessage", { chat_id: chatId, text: s.text, parse_mode: "HTML", reply_markup: s.reply_markup });
+      return;
+    }
+    screen = deniedScreen();
   } else if (action === "lp_enroll") {
     // Démarre l'enrôlement : prompt force_reply envoyé en NOUVEAU message (editMessageText ne porte
     // pas ForceReply) — on ne passe donc pas par renderScreen.
@@ -4234,6 +4248,24 @@ async function handleMessage(message: Obj, chatId: number | string): Promise<voi
       return;
     }
     await renderScreen(chatId, undefined, await handleEnrollReply(staff, lpeStep, rawText));
+    return;
+  }
+
+  // Reply to a Lock-Pay encaissement amount prompt (#LPP:<installmentId>). Direction-only (re-checked here).
+  const lppInstallmentId = (reply?.from as Obj | undefined)?.is_bot === true
+    ? parseLppTag(String(reply?.text ?? ""))
+    : null;
+  if (lppInstallmentId) {
+    const staff = await getStaff(fromId);
+    if (!staff) {
+      await telegram("sendMessage", { chat_id: chatId, text: linkHint, reply_markup: shareKeyboard });
+      return;
+    }
+    if (staff.rank < RANK_DIRECTION) {
+      await renderScreen(chatId, undefined, deniedScreen());
+      return;
+    }
+    await renderScreen(chatId, undefined, await handleLockPayAmountReply(staff, lppInstallmentId, rawText));
     return;
   }
 

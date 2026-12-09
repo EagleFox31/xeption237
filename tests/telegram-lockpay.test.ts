@@ -10,6 +10,10 @@ import {
   actionLockPayBlock,
   screenLockPayMarkPaidConfirm,
   actionLockPayMarkPaid,
+  screenLockPayMarkPaidAmountPrompt,
+  handleLockPayAmountReply,
+  parseLppTag,
+  LPP_TAG_PREFIX,
   mapUnlockError,
   durationButtons,
   maskImei,
@@ -340,6 +344,7 @@ function makeDb(config: FakeConfig) {
   const audits: Array<Record<string, unknown>> = [];
   const payments: Array<Record<string, unknown>> = [];
   const deviceUpdates: Array<Record<string, unknown>> = [];
+  const installmentUpdates: Array<Record<string, unknown>> = [];
 
   function resolve(table: string, ops: Array<{ m: string; args: unknown[] }>) {
     const names = ops.map((o) => o.m);
@@ -361,6 +366,7 @@ function makeDb(config: FakeConfig) {
     }
     if (table === "installment") {
       if (names.includes("update")) {
+        installmentUpdates.push(argOf("update"));
         return { data: config.upRows === null ? [] : config.upRows ?? [{ id: "i1" }], error: null };
       }
       if (names.includes("maybeSingle")) {
@@ -391,7 +397,7 @@ function makeDb(config: FakeConfig) {
   }
 
   const supabase = { schema: () => ({ from: (table: string) => builder(table) }) };
-  return { supabase, audits, payments, deviceUpdates };
+  return { supabase, audits, payments, deviceUpdates, installmentUpdates };
 }
 
 describe("screenLockPayBlockConfirm", () => {
@@ -544,5 +550,86 @@ describe("actionLockPayMarkPaid", () => {
     // Repli manuel vers la fiche appareil pour ajuster la durée.
     expect(cbs).toContain("nav:lp_dev:dev-1");
     expect(screen.text).toContain("14 j");
+  });
+});
+
+describe("parseLppTag — tag caché du prompt de montant", () => {
+  it("extrait l'id d'échéance (UUID) en fin de texte", () => {
+    const id = "a1b2c3d4-5678-90ab-cdef-1234567890ab";
+    expect(parseLppTag(`Montant encaissé\n\n${LPP_TAG_PREFIX}${id}`)).toBe(id);
+  });
+  it("renvoie null sans tag", () => {
+    expect(parseLppTag("texte libre")).toBeNull();
+    expect(parseLppTag("")).toBeNull();
+  });
+});
+
+describe("screenLockPayMarkPaidConfirm — saisie montant libre", () => {
+  it("expose le bouton « Saisir un autre montant »", async () => {
+    const { supabase } = makeDb({ installment: { id: "i1", device_id: "dev-1", due_date: "2026-12-15", amount_due_xaf: 45000, amount_paid_xaf: 0, paid_at: null } });
+    const screen = await screenLockPayMarkPaidConfirm(staff, "i1", baseDeps(supabase));
+    const cbs = screen.reply_markup.inline_keyboard!.flat().map((b) => b.callback_data);
+    expect(cbs).toContain("nav:lp_payx:i1");
+  });
+
+  it("affiche le reste dû quand un acompte a déjà été encaissé", async () => {
+    const { supabase } = makeDb({ installment: { id: "i1", device_id: "dev-1", due_date: "2026-12-15", amount_due_xaf: 45000, amount_paid_xaf: 20000, paid_at: null } });
+    const screen = await screenLockPayMarkPaidConfirm(staff, "i1", baseDeps(supabase));
+    expect(screen.text.replace(/\s/g, "")).toContain("25000FCFA"); // reste 45000 − 20000
+    const labels = screen.reply_markup.inline_keyboard!.flat().map((b) => b.text);
+    expect(labels.some((t) => t?.includes("reste") || t?.includes("Régler le reste"))).toBe(true);
+  });
+});
+
+describe("handleLockPayAmountReply — encaissement d'un montant libre", () => {
+  it("rejette un montant invalide en renvoyant un prompt force_reply", async () => {
+    const screen = await handleLockPayAmountReply(staff, "i1", "zéro", baseDeps(null));
+    expect(screen.text).toContain("invalide");
+    expect((screen.reply_markup as Record<string, unknown>).force_reply).toBe(true);
+    expect(screen.text).toContain(`${LPP_TAG_PREFIX}i1`);
+  });
+
+  it("acompte partiel : trace le paiement, cumule amount_paid_xaf, laisse l'échéance ouverte", async () => {
+    const db = makeDb({
+      installment: { id: "i1", device_id: "dev-1", due_date: "2026-11-15", amount_due_xaf: 45000, amount_paid_xaf: 0, paid_at: null },
+      device: { status: "locked", model: "Galaxy A14" },
+      // L'échéance reste impayée après un acompte → toujours en retard (même date passée).
+      installmentAll: [{ due_date: "2026-11-15", amount_due_xaf: 45000, paid_at: null }],
+    });
+    // 15000 sur 45000 d'une seule échéance (30 j) → 15000/45000 × 30 = 10 j → palier 7.
+    const screen = await handleLockPayAmountReply(staff, "i1", "15000", baseDeps(db.supabase));
+    expect(db.payments[0]).toMatchObject({ amount_xaf: 15000 });
+    expect(db.installmentUpdates[0]).toMatchObject({ amount_paid_xaf: 15000, paid_at: null });
+    expect(db.audits.some((a) => a.action === "payment" && (a.detail as Record<string, unknown>)?.partial === true)).toBe(true);
+    expect(screen.text).toContain("Acompte");
+    expect(screen.text.replace(/\s/g, "")).toContain("30000FCFA"); // reste 45000 − 15000
+  });
+
+  it("deuxième acompte qui solde l'échéance : pose paid_at et cumule le montant", async () => {
+    const db = makeDb({
+      installment: { id: "i1", device_id: "dev-1", due_date: "2026-11-15", amount_due_xaf: 45000, amount_paid_xaf: 15000, paid_at: null },
+      device: { status: "locked", model: "Galaxy A14" },
+      // Après ce versement, plus aucune échéance impayée → crédit soldé.
+      installmentAll: [{ due_date: "2026-11-15", amount_due_xaf: 45000, paid_at: "2026-11-20T10:00:00Z" }],
+    });
+    const screen = await handleLockPayAmountReply(staff, "i1", "30000", baseDeps(db.supabase));
+    const upd = db.installmentUpdates[0];
+    expect(upd.amount_paid_xaf).toBe(45000); // 15000 déjà + 30000
+    expect(upd.paid_at).not.toBeNull();
+    expect(db.payments[0]).toMatchObject({ amount_xaf: 30000 }); // incrément seul
+    expect(db.deviceUpdates[0]).toMatchObject({ status: "settled" });
+    expect(screen.text).toContain("soldé");
+  });
+
+  it("dépassement : enregistre le montant tel quel et solde l'échéance", async () => {
+    const db = makeDb({
+      installment: { id: "i1", device_id: "dev-1", due_date: "2026-11-15", amount_due_xaf: 45000, amount_paid_xaf: 0, paid_at: null },
+      device: { status: "locked", model: "Galaxy A14" },
+      installmentAll: [{ due_date: "2026-11-15", amount_due_xaf: 45000, paid_at: "2026-11-20T10:00:00Z" }],
+    });
+    const screen = await handleLockPayAmountReply(staff, "i1", "50000", baseDeps(db.supabase));
+    expect(db.payments[0]).toMatchObject({ amount_xaf: 50000 });
+    expect(db.installmentUpdates[0].paid_at).not.toBeNull();
+    expect(screen.text).not.toContain("Acompte");
   });
 });

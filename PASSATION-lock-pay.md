@@ -1686,3 +1686,50 @@ NON déployé, NON commité, branche non poussée (attente feu vert). Fichiers n
 Redéploiement après feu vert :
 `npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
 Reste : échéances custom montants/dates (#1), rachat boutique staff (tranche 3).
+
+## 2026-12-09 09:18 — Prorata jours : commit + push + deploy
+
+Suite de l'entrée 09:12. Commit **be96c2f** sur `claude/lock-pay-backend-01b66c`, **poussé** sur origin
+(PR #76). `telegram-bot-entry` **redéployé** (projet tawnusmfyvugqczaydat, bundle inclut lockPayProration.ts).
+Prorata jours donc en prod côté bot. Reste : échéances custom (#1), rachat boutique staff (tranche 3).
+
+## 2026-12-09 09:45 — Encaissement : saisie d'un montant libre (gap #1, acomptes)
+
+Pourquoi le prorata rendait toujours ~30 j en pratique : l'encaissement ne proposait qu'un bouton fixe
+pour le montant plein de l'échéance (`amount_due_xaf`) → un paiement = total/nb d'échéances → 30 j.
+Gap #1 = pouvoir saisir un montant libre (acompte / montant ≠ échéance planifiée), ce qui fait enfin
+tomber les paliers 7/14 j du prorata.
+
+**Sémantique acompte (aucune migration — colonnes déjà présentes `amount_paid_xaf`, `paid_at`, table `payment`)** :
+- un montant saisi → toujours une ligne `payment` (`amount_xaf` = l'incrément reçu cette fois) ;
+- `installment.amount_paid_xaf` devient **cumulatif** (existant + incrément) ;
+- `installment.paid_at` posé **seulement** quand cumul ≥ `amount_due_xaf` (acompte partiel → échéance ouverte, `paid_at: null`) ;
+- jours de déblocage prorata dérivés de **l'incrément saisi cette fois** (cohérent avec le paiement plein) ;
+- dépassement autorisé et enregistré tel quel.
+
+**Code** (modulaire) — `supabase/functions/_shared/telegramLockPay.ts` :
+- cœur partagé privé `recordInstallmentPayment(staff, id, amountSpec: number | "remaining", deps)` ;
+  `actionLockPayMarkPaid` délègue `"remaining"` (bouton « régler le reste »), `handleLockPayAmountReply`
+  parse le texte puis délègue le nombre ;
+- `screenLockPayMarkPaidConfirm` : bouton « ✍️ Saisir un autre montant » (`nav:lp_payx:<id>`), affiche le
+  reste dû si acompte déjà encaissé ;
+- `screenLockPayMarkPaidAmountPrompt` : prompt `force_reply` avec tag caché `#LPP:<id>` ;
+- helper `toXafNumber`, tag `LPP_TAG_PREFIX` + `parseLppTag`.
+Routeur `telegram-bot-entry/index.ts` : case nav `lp_payx` (Direction only, envoie le prompt force_reply) +
+bloc réponse `#LPP:` (miroir de `#LPE:`, re-check `RANK_DIRECTION`).
+
+**Changement de comportement par défaut** (annoncé aussi dans `docs/engineering/NOTIFICATIONS.md`) :
+l'écran de confirmation d'encaissement propose désormais 2 options — confirmer le montant attendu
+(ou « régler le reste » si acompte en cours) OU saisir un montant libre.
+
+Tests : 5 cas ajoutés dans `tests/telegram-lockpay.test.ts` (acompte partiel → échéance ouverte,
+2e acompte qui solde, dépassement, montant invalide, bouton custom) + `parseLppTag`. `makeDb` capture
+désormais les updates d'échéance (`installmentUpdates`). Preuve : `npx vitest run tests/telegram-lockpay.test.ts
+tests/lock-pay-proration.test.ts` = **60/60 OK**. `deno check` du routeur = 13 erreurs **pré-existantes**
+(product.price/query/Store, lignes 2713–3543), aucune dans les plages éditées (98-100, 3200, 3932, 4250-4270).
+Diff UTF-8 propre.
+
+NON déployé, NON commité, branche non poussée (attente feu vert). `tests/` gitignoré → fichier de test déjà
+suivi (`tests/telegram-lockpay.test.ts` modifié, pas de nouveau fichier). Redéploiement après feu vert :
+`npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+Reste : échéances custom dates (#1 bis), rachat boutique staff (tranche 3).

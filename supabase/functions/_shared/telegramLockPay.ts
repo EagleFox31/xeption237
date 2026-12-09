@@ -13,7 +13,7 @@
  * autorisé, dans sa discussion privée, pour être dicté/transmis au client.
  */
 import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from "./lockPayCode.ts";
-import { INSTALLMENT_STEP_DAYS } from "./lockPayEnroll.ts";
+import { INSTALLMENT_STEP_DAYS, parseAmountXaf } from "./lockPayEnroll.ts";
 import { prorateUnlockDays } from "./lockPayProration.ts";
 import { LOCK_PAY_APP_DOWNLOAD_CB } from "./lockPayApp.ts";
 import type { InlineButton, Screen, StaffMember } from "./telegramCashScreens.ts";
@@ -40,7 +40,20 @@ export interface LockPayInstallmentRow {
   device_id?: string;
   due_date: string;
   amount_due_xaf: number | string | null;
+  amount_paid_xaf?: number | string | null;
   paid_at: string | null;
+}
+
+/** Tag caché en fin de prompt force_reply pour router la saisie d'un montant d'encaissement. */
+export const LPP_TAG_PREFIX = "#LPP:";
+
+/**
+ * Extrait l'id d'échéance d'une réponse à un prompt d'encaissement (`#LPP:<installmentId>`).
+ * Renvoie null si le texte ne porte pas le tag (= réponse à un autre message du bot).
+ */
+export function parseLppTag(text: string): string | null {
+  const match = String(text ?? "").match(/#LPP:([0-9a-fA-F-]{8,})\s*$/);
+  return match ? match[1] : null;
 }
 
 export interface GenerateUnlockCodeResult {
@@ -86,6 +99,12 @@ export function formatXaf(value: number | string | null | undefined): string {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return "—";
   return new Intl.NumberFormat("fr-FR").format(n) + " FCFA";
+}
+
+/** Normalise un montant XAF (number | string | null) en nombre fini (0 si inexploitable). */
+export function toXafNumber(value: number | string | null | undefined): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
 }
 
 /** Masque un IMEI : ne montre que les 4 derniers chiffres (limite l'exposition en chat). */
@@ -720,7 +739,7 @@ export async function screenLockPayMarkPaidConfirm(
   const { data: inst, error } = await supabase
     .schema("lock_pay")
     .from("installment")
-    .select("id, device_id, due_date, amount_due_xaf, paid_at")
+    .select("id, device_id, due_date, amount_due_xaf, amount_paid_xaf, paid_at")
     .eq("id", installmentId)
     .maybeSingle();
 
@@ -738,18 +757,49 @@ export async function screenLockPayMarkPaidConfirm(
     };
   }
 
+  // Un acompte a pu déjà être encaissé sur cette échéance : le bouton « plein » règle le RESTE.
+  const dueXaf = toXafNumber(row.amount_due_xaf);
+  const paidXaf = toXafNumber(row.amount_paid_xaf);
+  const remainingXaf = Math.max(0, dueXaf - paidXaf);
+  const partial = paidXaf > 0;
+
+  const rows: InlineButton[][] = [];
   const confirmCb = `nav:lp_payc:${installmentId}`;
-  const confirmRow = deps.cbFits(confirmCb)
-    ? [{ text: "💰 Confirmer l'encaissement", callback_data: confirmCb }]
-    : null;
+  if (deps.cbFits(confirmCb)) {
+    rows.push([{
+      text: partial ? `💰 Régler le reste (${formatXaf(remainingXaf)})` : "💰 Confirmer l'encaissement",
+      callback_data: confirmCb,
+    }]);
+  }
+  const customCb = `nav:lp_payx:${installmentId}`;
+  if (deps.cbFits(customCb)) {
+    rows.push([{ text: "✍️ Saisir un autre montant", callback_data: customCb }]);
+  }
 
   return {
     text:
-      `💰 <b>Marquer l'échéance payée ?</b>\n\n` +
+      `💰 <b>Encaisser l'échéance</b>\n\n` +
       `📅 Échéance : <b>${escapeHtml(row.due_date)}</b>\n` +
-      `Montant : <b>${formatXaf(row.amount_due_xaf)}</b>\n\n` +
-      "Un paiement sera enregistré et le statut de l'appareil mis à jour si nécessaire.",
-    reply_markup: { inline_keyboard: confirmRow ? [confirmRow, back, homeRow] : [back, homeRow] },
+      `Montant dû : <b>${formatXaf(dueXaf)}</b>` +
+      (partial ? `\nDéjà réglé : <b>${formatXaf(paidXaf)}</b> → reste <b>${formatXaf(remainingXaf)}</b>` : "") +
+      `\n\nRéglez le total, ou saisissez un montant libre (acompte). ` +
+      "Les jours de déblocage sont calculés au prorata du montant encaissé.",
+    reply_markup: { inline_keyboard: [...rows, back, homeRow] },
+  };
+}
+
+/**
+ * Prompt force_reply pour saisir un montant d'encaissement libre. Doit être envoyé en NOUVEAU
+ * message (ForceReply ne survit pas à editMessageText) — le routeur ne passe donc pas par renderScreen.
+ * Le tag caché `#LPP:<installmentId>` en fin de texte permet au routeur de rattacher la réponse.
+ */
+export function screenLockPayMarkPaidAmountPrompt(installmentId: string): Screen {
+  return {
+    text:
+      "✍️ <b>Montant encaissé</b>\n\n" +
+      "Répondez à ce message avec le montant reçu (ex: <code>50000</code> ou <code>50k</code>).\n\n" +
+      `${LPP_TAG_PREFIX}${installmentId}`,
+    reply_markup: { force_reply: true, input_field_placeholder: "Montant en FCFA (ex: 50000)" },
   };
 }
 
@@ -765,6 +815,51 @@ export async function actionLockPayMarkPaid(
   installmentId: string,
   deps: LockPayDeps,
 ): Promise<Screen> {
+  // Bouton « plein » : règle le reste dû de l'échéance.
+  return recordInstallmentPayment(staff, installmentId, "remaining", deps);
+}
+
+/**
+ * Réponse à un prompt force_reply d'encaissement (`#LPP:<installmentId>`) : parse le montant saisi
+ * puis enregistre l'encaissement. Montant invalide → redemande (le prompt force_reply est renvoyé).
+ */
+export async function handleLockPayAmountReply(
+  staff: StaffMember,
+  installmentId: string,
+  rawText: string,
+  deps: LockPayDeps,
+): Promise<Screen> {
+  const amount = parseAmountXaf(rawText);
+  if (amount === null || amount <= 0) {
+    return {
+      text:
+        "⚠️ Montant invalide. Indiquez un nombre positif en FCFA (ex: <code>50000</code> ou <code>50k</code>).\n\n" +
+        `${LPP_TAG_PREFIX}${installmentId}`,
+      reply_markup: { force_reply: true, input_field_placeholder: "Montant en FCFA (ex: 50000)" },
+    };
+  }
+  return recordInstallmentPayment(staff, installmentId, amount, deps);
+}
+
+/**
+ * Cœur de l'encaissement d'une échéance. `amountSpec` :
+ *  - "remaining" : règle le reste dû (montant dû − déjà encaissé) — bouton « plein » ;
+ *  - number : montant libre encaissé ce coup-ci (acompte possible).
+ *
+ * Sémantique acompte : le montant reçu est TOUJOURS tracé (ligne `payment`) et cumulé dans
+ * `installment.amount_paid_xaf` ; l'échéance n'est marquée `paid_at` que si le cumul couvre le
+ * montant dû (un acompte partiel laisse l'échéance ouverte). Puis RECALCULE le statut de l'appareil :
+ *  - plus aucune échéance impayée → `settled` (crédit soldé) ;
+ *  - appareil `locked` dont il ne reste plus d'échéance EN RETARD → `active` (réactivé).
+ * Les jours de déblocage sont DÉRIVÉS au prorata du montant encaissé CE COUP-CI.
+ * Idempotent : une échéance déjà soldée n'est pas ré-encaissée.
+ */
+async function recordInstallmentPayment(
+  staff: StaffMember,
+  installmentId: string,
+  amountSpec: number | "remaining",
+  deps: LockPayDeps,
+): Promise<Screen> {
   const { supabase, homeRow, escapeHtml } = deps;
   if (!supabase) return serviceUnavailable(homeRow);
   const done: InlineButton[] = [{ text: "🔒 Lock-Pay", callback_data: "nav:lockpay" }];
@@ -776,7 +871,7 @@ export async function actionLockPayMarkPaid(
   const { data: inst, error } = await supabase
     .schema("lock_pay")
     .from("installment")
-    .select("id, device_id, due_date, amount_due_xaf, paid_at")
+    .select("id, device_id, due_date, amount_due_xaf, amount_paid_xaf, paid_at")
     .eq("id", installmentId)
     .maybeSingle();
 
@@ -796,13 +891,27 @@ export async function actionLockPayMarkPaid(
   }
 
   const nowIso = new Date().toISOString();
-  const amount = typeof row.amount_due_xaf === "number" ? row.amount_due_xaf : Number(row.amount_due_xaf);
+  const dueXaf = toXafNumber(row.amount_due_xaf);
+  const alreadyPaidXaf = toXafNumber(row.amount_paid_xaf);
+  // Montant encaissé CE COUP-CI : le reste dû pour le bouton plein, sinon le montant saisi.
+  const increment = amountSpec === "remaining" ? Math.max(0, dueXaf - alreadyPaidXaf) : amountSpec;
 
-  // 1) Marque l'échéance payée (garde anti-course : seulement si encore impayée).
+  if (!(increment > 0)) {
+    return {
+      text: "ℹ️ Rien à encaisser (montant nul).",
+      reply_markup: { inline_keyboard: [back, homeRow] },
+    };
+  }
+
+  const newCumulative = alreadyPaidXaf + increment;
+  const fullyPaid = newCumulative >= dueXaf;
+
+  // 1) Met à jour l'échéance (garde anti-course : seulement si encore impayée). `paid_at` n'est posé
+  //    que si le cumul couvre le montant dû — un acompte partiel laisse l'échéance ouverte.
   const { data: upRows, error: upErr } = await supabase
     .schema("lock_pay")
     .from("installment")
-    .update({ paid_at: nowIso, amount_paid_xaf: amount })
+    .update({ paid_at: fullyPaid ? nowIso : null, amount_paid_xaf: newCumulative })
     .eq("id", installmentId)
     .is("paid_at", null)
     .select("id");
@@ -821,18 +930,18 @@ export async function actionLockPayMarkPaid(
     };
   }
 
-  // 2) Trace le paiement (source de vérité comptable).
+  // 2) Trace le paiement (source de vérité comptable) : le montant reçu CE COUP-CI.
   await supabase.schema("lock_pay").from("payment").insert({
     device_id: deviceId,
     installment_id: installmentId,
-    amount_xaf: amount,
+    amount_xaf: increment,
     received_at: nowIso,
   });
 
   await insertDeviceAudit(deps, staff, {
     device_id: deviceId,
     action: "payment",
-    detail: { installment_id: installmentId, amount_xaf: amount, due_date: row.due_date },
+    detail: { installment_id: installmentId, amount_xaf: increment, due_date: row.due_date, partial: !fullyPaid },
   });
 
   // 3) Recalcule le statut de l'appareil à partir de TOUTES ses échéances.
@@ -890,14 +999,11 @@ export async function actionLockPayMarkPaid(
   // Inutile si le crédit est soldé (l'app ne bloque plus) : on ne montre alors que le retour menu.
   const settled = (newStatus ?? currentStatus) === "settled";
 
-  // Prorata : les jours de déblocage sont DÉRIVÉS du montant encaissé (pas choisis à la main).
+  // Prorata : les jours de déblocage sont DÉRIVÉS du montant encaissé CE COUP-CI (pas choisis à la main).
   // prix total = somme des montants dus ; durée totale = nb d'échéances × pas mensuel.
-  const totalCreditXaf = insts.reduce((sum, i) => {
-    const due = typeof i.amount_due_xaf === "number" ? i.amount_due_xaf : Number(i.amount_due_xaf);
-    return sum + (Number.isFinite(due) ? due : 0);
-  }, 0);
+  const totalCreditXaf = insts.reduce((sum, i) => sum + toXafNumber(i.amount_due_xaf), 0);
   const proration = prorateUnlockDays({
-    amountPaidXaf: amount,
+    amountPaidXaf: increment,
     totalCreditXaf,
     totalCreditDays: insts.length * INSTALLMENT_STEP_DAYS,
   });
@@ -917,10 +1023,17 @@ export async function actionLockPayMarkPaid(
       `\nChoisissez le canal (« Autre durée » pour ajuster) :`;
   }
 
+  // Acompte partiel : l'échéance reste ouverte, on l'indique clairement.
+  const remainingAfter = Math.max(0, dueXaf - newCumulative);
+  const partialLine = !fullyPaid
+    ? `\n⏳ Acompte — reste <b>${formatXaf(remainingAfter)}</b> sur cette échéance.`
+    : "";
+
   return {
     text:
       `💰 Paiement enregistré — <b>${label}</b>\n` +
-      `📅 Échéance du ${escapeHtml(row.due_date)} : <b>${formatXaf(amount)}</b>` +
+      `📅 Échéance du ${escapeHtml(row.due_date)} : <b>${formatXaf(increment)}</b>` +
+      partialLine +
       statusLine +
       unlockHint,
     reply_markup: { inline_keyboard: [...unlockRows, done, homeRow] },

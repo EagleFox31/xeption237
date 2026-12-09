@@ -1537,3 +1537,53 @@ L'entrée précédente (redéploiement `enroll_device` v6 pour « edge stale exi
   3. Redéployer device_heartbeat (flags projet, --no-verify-jwt --use-api).
 - Ordre strict : upload APK → migration 001 → 002 → déploiement edge (migration avant code).
 - Non commité. PR #76 toujours mergeable. Prochaine étape = accord user pour upload+déploiement.
+
+## 2026-12-09 02:10 — « Déploie » : plomberie DÉPLOYÉE, publication cible TENUE (binaire ambigu)
+
+- Commit `23dca5f` (branche claude/lock-pay-backend-01b66c, PR #76) : migrations 001+002 + edge.
+- **DÉPLOYÉ en prod** (user a dit « déploie ») :
+  - migration 001 appliquée (`npm run db:apply`) + enregistrée dans schema_migrations. Colonnes
+    lock_pay.app_release.version_name / changelog vérifiées présentes (type text).
+  - device_heartbeat redéployé (renvoie target_version_name + changelog, null-safe).
+  - Effet côté appareils : AUCUN pour l'instant (app_release toujours vc9 actif, métadonnées null).
+- **TENU (non appliqué/non uploadé)** : migration 002 (publie la cible) + upload APK. BLOCAGE :
+  l'artefact vc11/0.2.8 approuvé (sha256 fd03a578…) a été ÉCRASÉ par un build **vc12 / 0.2.9**
+  (reconstruit 02:03 par la session Android = build du bouton in-app). Le binaire vc11 n'existe
+  plus sur disque ; le binaire courant est une autre version (en cours de travail).
+- Question posée à la session Android (local_496d7134) : publier vc11/0.2.8 ou vc12/0.2.9 ? et
+  chemin+sha256+versionCode du binaire signé canonique à uploader. 002 sera ajustée en conséquence.
+- **Prochaine étape** : réponse Android → ajuster 002 (versionCode/version_name/changelog/hash) →
+  upload APK sur sync.flux (accord infra déjà donné) → appliquer 002 → re-vérifier vc actif.
+
+## 2026-12-09 02:20 — Version cible = vc12/0.2.9 (seul binaire signé) ; 002 réécrite, upload+apply TENUS
+
+- Session Android s'est contredite (vc12/0.2.9 puis vc11/0.2.8). Fait dur : le seul APK signé
+  existant est **vc12 / 0.2.9** (sha256 30db7a6935c1dd40a349f4fe8045412f45b84f9fe9d2bc961bd311414f673f56,
+  29 033 634 o, build 02:03, keystore release 666dea2b…). L'APK vc11/0.2.8 (fd03a578…) écrasé, perdu.
+- Migration 002 RÉÉCRITE (git mv → 20261209_002_lock_pay_app_release_publish_vc12.sql) : publie
+  vc12/0.2.9, version_name=0.2.9, changelog, sha256/taille réels, download_url stable sync.flux.
+  **Non appliquée** (prête). Non recommitée (attend confirmation user avant upload+apply+commit groupé).
+- DÉJÀ DÉPLOYÉ (inchangé) : 001 (colonnes version_name/changelog) + edge device_heartbeat.
+- VERROUS restants (ordre strict) : 1) uploader l'APK vc12/0.2.9 sur
+  https://sync.flux.trigenys.com/releases/lockpay/lockpay-release.apk (écrase le fichier) ;
+  2) appliquer 002 ; 3) committer (rename 002 + contenu + cette passation).
+- Attente : confirmation user « publier vc12/0.2.9 ». Côté app, bouton prêt (commit 0a805dd) →
+  affichera « Mettre à jour vers 0.2.9 » dès que app_release = vc12 + APK servi.
+
+## 2026-12-09 02:23 — « vc12/0.2.9 » : publication DÉPLOYÉE (upload + migration appliquée)
+- Feu vert user : publier vc12/0.2.9 (seul binaire signé existant ; vc11/0.2.8 écrasé, n'existe plus).
+- Binaire confirmé par la session Android : sha256=30db7a6935c1dd40a349f4fe8045412f45b84f9fe9d2bc961bd311414f673f56,
+  taille=29 033 634 o, signer cert 666dea2b…b8fe4c (keystore release). Copie archivée byte-identique :
+  lock-pay/dist/lockpay-0.2.9-vc12.apk.
+- VERROU 1 (upload) FAIT : APK vc12 uploadé sur le VPS OVH (Caddy, root /srv/flux-releases,
+  handle_path /releases/*) → fichier servi /srv/flux-releases/lockpay/lockpay-release.apk
+  (sha256 côté serveur = 30db7a69…, 29 033 634 o). Ancien vc9 sauvegardé :
+  lockpay-release.apk.bak-vc9-20261209 (sha256 4c56e576…).
+- VERROU 2 (migration) FAIT : npm run db:apply 20261209_002_...vc12.sql → appliqué via Postgres,
+  enregistré dans schema_migrations. État app_release : vc12 is_active=true (version_name=0.2.9,
+  changelog, download_url sync.flux) ; vc9 et vc2 is_active=false.
+- VERROU 3 (commit) : en cours (rename 002 vc11→vc12 + contenu + cette passation).
+- EFFET : device_heartbeat renvoie target_version_code=12 + download_url + target_version_name=0.2.9
+  + changelog. Appareils vc9/vc11 → MàJ par canal notif existant (ApkInstaller) ; une fois en vc12,
+  bouton in-app gère les MàJ suivantes.
+- RESTE : test terrain (session Android prévenue) — bouton in-app + MàJ réelle sur appareil.

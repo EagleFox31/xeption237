@@ -88,7 +88,9 @@ import {
 import {
   screenLockPayDevices as screenLockPayDevicesExt,
   screenLockPayDevice as screenLockPayDeviceExt,
+  screenLockPayUnlockMode as screenLockPayUnlockModeExt,
   actionGenerateUnlockCode as actionGenerateUnlockCodeExt,
+  actionNotifyDeviceUnlock as actionNotifyDeviceUnlockExt,
   screenLockPayBlockConfirm as screenLockPayBlockConfirmExt,
   actionLockPayBlock as actionLockPayBlockExt,
   screenLockPayMarkPaidConfirm as screenLockPayMarkPaidConfirmExt,
@@ -3177,8 +3179,12 @@ function lockPayApkUrl(): string {
 
 const screenLockPayDevices = (staff: StaffMember) => screenLockPayDevicesExt(staff, lockPayDeps());
 const screenLockPayDevice = (staff: StaffMember, deviceId: string) => screenLockPayDeviceExt(staff, deviceId, lockPayDeps());
+const screenLockPayUnlockMode = (staff: StaffMember, deviceId: string, mode: string) =>
+  screenLockPayUnlockModeExt(staff, deviceId, mode, lockPayDeps());
 const actionGenerateUnlockCode = (staff: StaffMember, deviceId: string, durationDays: number) =>
   actionGenerateUnlockCodeExt(staff, deviceId, durationDays, lockPayDeps());
+const actionNotifyDeviceUnlock = (staff: StaffMember, deviceId: string, durationDays: number) =>
+  actionNotifyDeviceUnlockExt(staff, deviceId, durationDays, lockPayDeps());
 const screenLockPayBlockConfirm = (staff: StaffMember, deviceId: string) =>
   screenLockPayBlockConfirmExt(staff, deviceId, lockPayDeps());
 const actionLockPayBlock = (staff: StaffMember, deviceId: string) =>
@@ -3888,9 +3894,19 @@ async function handleCallbackQuery(cb: Obj): Promise<void> {
     }
   } else if (action === "lp_dev") {
     screen = staff.rank >= RANK_DIRECTION ? await screenLockPayDevice(staff, parts[2] ?? "") : deniedScreen();
+  } else if (action === "lp_unlock") {
+    // Choix du mode de déblocage (r = à distance / push, c = code hors ligne), puis choix de la durée.
+    screen = staff.rank >= RANK_DIRECTION
+      ? screenLockPayUnlockMode(staff, parts[2] ?? "", parts[3] ?? "")
+      : deniedScreen();
   } else if (action === "lp_gen") {
     screen = staff.rank >= RANK_DIRECTION
       ? await actionGenerateUnlockCode(staff, parts[2] ?? "", Number(parts[3]))
+      : deniedScreen();
+  } else if (action === "lp_push") {
+    // Déblocage à distance : émet le code ET le pousse à l'appareil (notify_device, repli hors ligne).
+    screen = staff.rank >= RANK_DIRECTION
+      ? await actionNotifyDeviceUnlock(staff, parts[2] ?? "", Number(parts[3]))
       : deniedScreen();
   } else if (action === "lp_block") {
     // Écran de confirmation avant verrouillage manuel (action sensible).

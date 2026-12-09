@@ -2,7 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import {
   screenLockPayDevices,
   screenLockPayDevice,
+  screenLockPayUnlockMode,
   actionGenerateUnlockCode,
+  actionNotifyDeviceUnlock,
+  unlockActionRows,
   screenLockPayBlockConfirm,
   actionLockPayBlock,
   screenLockPayMarkPaidConfirm,
@@ -75,6 +78,18 @@ describe("telegramLockPay — helpers purs", () => {
     expect(btns[0].callback_data).toBe(`nav:lp_gen:dev-1:${DEFAULT_ALLOWED_DURATIONS[0]}`);
   });
 
+  it("durationButtons route vers lp_push quand on choisit le mode à distance", () => {
+    const btns = durationButtons("dev-1", cbFits, "lp_push");
+    expect(btns[0].callback_data).toBe(`nav:lp_push:dev-1:${DEFAULT_ALLOWED_DURATIONS[0]}`);
+  });
+
+  it("unlockActionRows propose exactement 2 modes (distant + code)", () => {
+    const rows = unlockActionRows("dev-1", cbFits);
+    expect(rows).toHaveLength(2);
+    expect(rows[0][0].callback_data).toBe("nav:lp_unlock:dev-1:r");
+    expect(rows[1][0].callback_data).toBe("nav:lp_unlock:dev-1:c");
+  });
+
   it("mapUnlockError traduit les codes connus", () => {
     expect(mapUnlockError(409, "device_settled")).toContain("soldé");
     expect(mapUnlockError(404, "device_not_found")).toContain("introuvable");
@@ -118,7 +133,7 @@ describe("screenLockPayDevices", () => {
 });
 
 describe("screenLockPayDevice", () => {
-  it("affiche la fiche + prochaine échéance + boutons de durée", async () => {
+  it("affiche la fiche + prochaine échéance + 2 modes de déblocage", async () => {
     const device = { id: "dev-1", customer_name: "Client A", model: "Galaxy A14", imei: "356938035643809", status: "locked" };
     const inst = { due_date: "2026-12-15", amount_due_xaf: 45000, paid_at: null };
     const from = vi.fn((table: string) =>
@@ -132,8 +147,9 @@ describe("screenLockPayDevice", () => {
     expect(screen.text).toContain("Galaxy A14");
     expect(screen.text).toContain("2026-12-15");
     expect(screen.text.replace(/\s/g, "")).toContain("45000FCFA");
-    const firstRow = screen.reply_markup.inline_keyboard![0];
-    expect(firstRow[0].callback_data).toBe(`nav:lp_gen:dev-1:${DEFAULT_ALLOWED_DURATIONS[0]}`);
+    const cbs = screen.reply_markup.inline_keyboard!.flat().map((b) => b.callback_data);
+    expect(cbs).toContain("nav:lp_unlock:dev-1:r");
+    expect(cbs).toContain("nav:lp_unlock:dev-1:c");
   });
 
   it("refuse un appareil soldé", async () => {
@@ -212,6 +228,96 @@ describe("actionGenerateUnlockCode", () => {
   it("gère une panne réseau sans fuiter de détail", async () => {
     const fetchImpl = vi.fn().mockRejectedValue(new Error("ECONNRESET"));
     const screen = await actionGenerateUnlockCode(staff, "dev-1", duration, baseDeps(null, { fetchImpl }));
+    expect(screen.text).toContain("injoignable");
+    expect(screen.text).not.toContain("ECONNRESET");
+  });
+});
+
+describe("screenLockPayUnlockMode", () => {
+  it("mode distant : explique le push et route les durées vers lp_push", () => {
+    const screen = screenLockPayUnlockMode(staff, "dev-1", "r", baseDeps(null));
+    expect(screen.text).toContain("distance");
+    const firstBtn = screen.reply_markup.inline_keyboard![0][0];
+    expect(firstBtn.callback_data).toBe(`nav:lp_push:dev-1:${DEFAULT_ALLOWED_DURATIONS[0]}`);
+  });
+
+  it("mode code : parle de hors ligne et route les durées vers lp_gen", () => {
+    const screen = screenLockPayUnlockMode(staff, "dev-1", "c", baseDeps(null));
+    expect(screen.text.toLowerCase()).toContain("hors ligne");
+    const firstBtn = screen.reply_markup.inline_keyboard![0][0];
+    expect(firstBtn.callback_data).toBe(`nav:lp_gen:dev-1:${DEFAULT_ALLOWED_DURATIONS[0]}`);
+  });
+
+  it("appareil manquant → message d'erreur", () => {
+    const screen = screenLockPayUnlockMode(staff, "", "r", baseDeps(null));
+    expect(screen.text).toContain("manquant");
+  });
+});
+
+describe("actionNotifyDeviceUnlock", () => {
+  const duration = DEFAULT_ALLOWED_DURATIONS[0];
+
+  it("POST vers notify_device (action unlock) et confirme le push envoyé", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        code: "01234567", duration_days: duration, covered_until_day: 20000,
+        expires_on: "2026-12-20", digits: 8, push: { attempted: true, ok: true }
+      })
+    });
+    const screen = await actionNotifyDeviceUnlock(staff, "dev-1", duration, baseDeps(null, { fetchImpl }));
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe("https://proj.supabase.co/functions/v1/notify_device");
+    expect(init.headers["x-lock-pay-secret"]).toBe("op-secret");
+    const sent = JSON.parse(init.body);
+    expect(sent).toMatchObject({ action: "unlock", device_id: "dev-1", duration_days: duration, issued_by: "staff-1", channel: "call" });
+    expect(screen.text).toContain("envoyé");
+    expect(screen.text).toContain("01234567"); // code de repli toujours affiché
+  });
+
+  it("push sans jeton : invite à dicter le code (repli)", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true, status: 200,
+      json: async () => ({ code: "55556666", duration_days: duration, expires_on: "2026-12-20", digits: 8, push: { attempted: true, ok: false, no_token: true } })
+    });
+    const screen = await actionNotifyDeviceUnlock(staff, "dev-1", duration, baseDeps(null, { fetchImpl }));
+    expect(screen.text.toLowerCase()).toContain("dictez le code");
+    expect(screen.text).toContain("55556666");
+  });
+
+  it("ne journalise jamais le code en clair", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true, status: 200,
+      json: async () => ({ code: "98765432", duration_days: duration, expires_on: "2026-12-20", digits: 8, push: { ok: true } })
+    });
+    await actionNotifyDeviceUnlock(staff, "dev-1", duration, baseDeps(null, { fetchImpl }));
+    const logged = [...spy.mock.calls, ...errSpy.mock.calls].flat().join(" ");
+    expect(logged).not.toContain("98765432");
+    spy.mockRestore();
+    errSpy.mockRestore();
+  });
+
+  it("mappe une erreur device_settled de l'endpoint", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "device_settled" }) });
+    const screen = await actionNotifyDeviceUnlock(staff, "dev-1", duration, baseDeps(null, { fetchImpl }));
+    expect(screen.text).toContain("soldé");
+  });
+
+  it("refuse une durée non autorisée sans appeler l'endpoint", async () => {
+    const fetchImpl = vi.fn();
+    const screen = await actionNotifyDeviceUnlock(staff, "dev-1", 999, baseDeps(null, { fetchImpl }));
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(screen.text).toContain("Durée non autorisée");
+  });
+
+  it("gère une panne réseau sans fuiter de détail", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("ECONNRESET"));
+    const screen = await actionNotifyDeviceUnlock(staff, "dev-1", duration, baseDeps(null, { fetchImpl }));
     expect(screen.text).toContain("injoignable");
     expect(screen.text).not.toContain("ECONNRESET");
   });
@@ -374,6 +480,10 @@ describe("actionLockPayMarkPaid", () => {
     expect(db.deviceUpdates[0]).toMatchObject({ status: "active" });
     expect(db.audits.some((a) => a.action === "reactivate")).toBe(true);
     expect(screen.text).toContain("réactivé");
+    // Appareil non soldé → les 2 actions de déblocage sont proposées juste après le paiement.
+    const cbs = screen.reply_markup.inline_keyboard!.flat().map((b) => b.callback_data);
+    expect(cbs).toContain("nav:lp_unlock:dev-1:r");
+    expect(cbs).toContain("nav:lp_unlock:dev-1:c");
   });
 
   it("solde le crédit quand plus aucune échéance n'est impayée", async () => {
@@ -386,6 +496,9 @@ describe("actionLockPayMarkPaid", () => {
     expect(db.deviceUpdates[0]).toMatchObject({ status: "settled" });
     expect(db.audits.some((a) => a.action === "settle")).toBe(true);
     expect(screen.text).toContain("soldé");
+    // Crédit soldé → l'app ne bloque plus : pas de boutons de déblocage.
+    const cbs = screen.reply_markup.inline_keyboard!.flat().map((b) => b.callback_data);
+    expect(cbs.some((c) => c?.startsWith("nav:lp_unlock"))).toBe(false);
   });
 
   it("laisse le statut inchangé s'il reste une échéance en retard", async () => {

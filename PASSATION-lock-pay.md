@@ -1612,3 +1612,40 @@ L'entrée précédente (redéploiement `enroll_device` v6 pour « edge stale exi
 - NON déployé, NON commité (attente feu vert user). Redéploiement requis après feu vert :
   `npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
   (affichera « Version 0.2.9 (build 12) » tant que vc12 est la release active).
+
+## 2026-12-09 08:30 — Diagnostic terrain : échéancier custom, prorata, livraison code
+
+Test boss sur son propre téléphone → 3 écarts produit identifiés (diagnostic, aucun code modifié) :
+1. **Montants d'échéances personnalisés** : `splitInstallments(total, n)` (`_shared/lockPayEnroll.ts`) ne fait qu'une répartition auto (n tranches /30j, arrondi 500, dernière absorbe le reste). La colonne `installment.amount_due_xaf` est par-ligne donc STRUCTURELLEMENT ok, mais aucun écran bot ne saisit des montants/dates custom.
+2. **Prorata jours** : `issueUnlockCode(durationDays)` accepte tout entier > 0, MAIS `generate_unlock_code` ET `notify_device` (ligne 189-191) rejettent toute durée hors `DEFAULT_ALLOWED_DURATIONS`. Aucune logique « montant payé → jours » nulle part. Boutons fixes seulement.
+3. **Livraison / déblocage distant** : deux canaux existent — (a) offline : bouton durée Telegram → code dicté ; (b) online : `notify_device` action `unlock` émet+pousse le code via FCM (auto-déverrouillage app, code aussi renvoyé en repli). MAIS `notify_device` n'est câblé à AUCUN bouton du bot (grep : absent de telegramLockPay.ts / telegram-bot-entry). Donc le déblocage distant n'est pas exposé dans le bot → le boss ne voit que l'offline. « Le bot ne donne aucun code » = l'écran paiement enregistré n'émet pas de code ; le code n'apparaît qu'après appui sur un bouton durée.
+
+Prochaine étape : le user choisit le(s) écart(s) à implémenter. Rien déployé, branche non poussée.
+
+## 2026-12-09 08:45 — Déblocage post-paiement : 2 boutons (distant / code hors ligne)
+
+Écart #3 du diagnostic ci-dessus implémenté. **Changement de comportement par défaut** (annoncé) :
+- **Écran « paiement enregistré »** (`actionLockPayMarkPaid`) : propose désormais directement 2 actions de
+  déblocage quand l'appareil n'est PAS soldé — « 📲 Débloquer à distance » et « 🔢 Recevoir un code (hors
+  ligne) ». Si le crédit est soldé (`settled`), aucun bouton (l'app ne bloque plus).
+- **Fiche appareil** (`screenLockPayDevice`) : mêmes 2 boutons en tête, avant les opérations.
+- Flux : `nav:lp_unlock:<deviceId>:<r|c>` → `screenLockPayUnlockMode` (écran d'explication + choix de la
+  durée, durées **fixes** `DEFAULT_ALLOWED_DURATIONS`, pas de prorata) → `r` route vers `lp_push`
+  (`actionNotifyDeviceUnlock` → `notify_device` action `unlock`, push FCM + code en repli toujours
+  affiché), `c` route vers `lp_gen` (`generate_unlock_code`, code hors ligne à dicter).
+- `actionNotifyDeviceUnlock` : POST `notify_device` avec header `x-lock-pay-secret`, rend l'état du push
+  (`describePush` : envoyé / sans jeton / non configuré / injoignable) et le code de repli. Jamais de code
+  en clair dans les logs. Erreurs mappées via `mapUnlockError`.
+- Tous les `lp_*` restent gardés sur `rank >= RANK_DIRECTION`.
+
+Fichiers : `supabase/functions/_shared/telegramLockPay.ts` (durationButtons param actionToken,
+`unlockActionRows`, `screenLockPayUnlockMode`, `actionNotifyDeviceUnlock`, `describePush`, interfaces push),
+`supabase/functions/telegram-bot-entry/index.ts` (imports + wrappers + routage `lp_unlock`/`lp_push`),
+`tests/telegram-lockpay.test.ts` (nouveaux describe). Preuve : `npx vitest run tests/telegram-lockpay.test.ts
+tests/lock-pay-app.test.ts` = **51/51 OK** ; `deno check` du module Lock-Pay propre (erreurs restantes =
+global `Deno` dans `telegramCashScreens.ts` + `query` dans le routage sale*, PRÉEXISTANTES, hors scope).
+
+Pas de migration (aucun schéma touché). NON déployé, NON commité, branche non poussée (attente feu vert).
+Redéploiement requis après feu vert :
+`npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+Prorata (#2) et montants/dates d'échéances custom (#1) restent à faire.

@@ -104,14 +104,34 @@ export function deviceButtonLabel(row: LockPayDeviceRow): string {
   return `${lockMark}${trimmed}`;
 }
 
-/** Les durées proposées = source unique `DEFAULT_ALLOWED_DURATIONS` (jamais hardcodé). */
+/**
+ * Les durées proposées = source unique `DEFAULT_ALLOWED_DURATIONS` (jamais hardcodé).
+ * `actionToken` route le clic : `lp_gen` = code hors ligne à dicter, `lp_push` = ordre poussé à l'appareil.
+ */
 export function durationButtons(
   deviceId: string,
   cbFits: (d: string) => boolean,
+  actionToken: "lp_gen" | "lp_push" = "lp_gen",
 ): InlineButton[] {
   return (DEFAULT_ALLOWED_DURATIONS as readonly number[])
-    .map((days) => ({ text: `${days} j`, callback_data: `nav:lp_gen:${deviceId}:${days}` }))
+    .map((days) => ({ text: `${days} j`, callback_data: `nav:${actionToken}:${deviceId}:${days}` }))
     .filter((b) => cbFits(b.callback_data));
+}
+
+/**
+ * Les 2 modes de déblocage proposés après un paiement (et sur la fiche) : en ligne (push à l'appareil)
+ * ou code hors ligne à dicter. Chacun mène ensuite au choix de la durée.
+ */
+export function unlockActionRows(
+  deviceId: string,
+  cbFits: (d: string) => boolean,
+): InlineButton[][] {
+  const rows: InlineButton[][] = [];
+  const remoteCb = `nav:lp_unlock:${deviceId}:r`;
+  const codeCb = `nav:lp_unlock:${deviceId}:c`;
+  if (cbFits(remoteCb)) rows.push([{ text: "📲 Débloquer à distance", callback_data: remoteCb }]);
+  if (cbFits(codeCb)) rows.push([{ text: "🔢 Recevoir un code (hors ligne)", callback_data: codeCb }]);
+  return rows;
 }
 
 /** Traduit le code d'erreur de l'endpoint en message FR actionnable pour le staff. */
@@ -258,7 +278,7 @@ export async function screenLockPayDevice(
     ? `\n📅 Prochaine échéance : <b>${escapeHtml(inst.due_date)}</b> — ${formatXaf(inst.amount_due_xaf)}`
     : "\n📅 Aucune échéance impayée enregistrée.";
 
-  const durationRow = durationButtons(deviceId, deps.cbFits);
+  const unlockRows = unlockActionRows(deviceId, deps.cbFits);
 
   // Actions vendeur (gérer tout le parcours depuis Telegram) :
   //  - « Marquer payée » : disponible s'il reste une échéance impayée (passe par un écran de confirmation) ;
@@ -283,8 +303,8 @@ export async function screenLockPayDevice(
       who +
       imei +
       dueLine +
-      "\n\nDurée de déblocage à accorder (le client saisit le code <b>hors ligne</b>) :",
-    reply_markup: { inline_keyboard: [durationRow, ...opRows, back, homeRow] },
+      "\n\n🔓 Débloquer l'appareil — choisissez le mode :",
+    reply_markup: { inline_keyboard: [...unlockRows, ...opRows, back, homeRow] },
   };
 }
 
@@ -356,6 +376,143 @@ export async function actionGenerateUnlockCode(
       `⏳ Durée : <b>${result.duration_days} jours</b>\n` +
       `📆 Couvre jusqu'au : <b>${escapeHtml(result.expires_on)}</b>\n\n` +
       "Dictez ce code au client. Il le saisit dans l'app <b>sans connexion</b>. " +
+      "Au-delà de la date, l'appareil se reverrouille automatiquement.",
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "🔒 Autre appareil", callback_data: "nav:lockpay" }],
+        homeRow,
+      ],
+    },
+  };
+}
+
+/**
+ * Écran — après avoir choisi un mode de déblocage (`r` = à distance / push, `c` = code hors ligne),
+ * propose les durées autorisées. Chaque durée route vers l'action correspondante (`lp_push`/`lp_gen`).
+ */
+export function screenLockPayUnlockMode(
+  _staff: StaffMember,
+  deviceId: string,
+  mode: string,
+  deps: LockPayDeps,
+): Screen {
+  const { homeRow } = deps;
+  if (!deviceId) {
+    return { text: "❌ Appareil manquant.", reply_markup: { inline_keyboard: [homeRow] } };
+  }
+  const back: InlineButton[] = [{ text: "↩️ Retour", callback_data: `nav:lp_dev:${deviceId}` }];
+  const remote = mode === "r";
+  const durationRow = durationButtons(deviceId, deps.cbFits, remote ? "lp_push" : "lp_gen");
+  const text = remote
+    ? "📲 <b>Déblocage à distance</b>\n\n" +
+      "Choisissez la durée : l'ordre est poussé à l'appareil, qui se déverrouille automatiquement s'il est " +
+      "en ligne. Le code reste affiché, à dicter si l'appareil est hors ligne."
+    : "🔢 <b>Code hors ligne</b>\n\n" +
+      "Choisissez la durée : un code à dicter au client, qu'il saisit dans l'app <b>sans connexion</b>.";
+  return {
+    text,
+    reply_markup: { inline_keyboard: [durationRow, back, homeRow] },
+  };
+}
+
+/** Détail du résultat de push renvoyé par `notify_device` (le code est renvoyé à part). */
+interface NotifyDevicePush {
+  attempted?: boolean;
+  ok?: boolean;
+  no_token?: boolean;
+  unconfigured?: boolean;
+  error_code?: string;
+  status?: number;
+}
+
+interface NotifyDeviceUnlockResult extends GenerateUnlockCodeResult {
+  push?: NotifyDevicePush;
+}
+
+/** Décrit en FR le résultat du push (jamais de détail technique sensible exposé au staff). */
+function describePush(push: NotifyDevicePush | undefined): string {
+  if (push?.ok) {
+    return "📲 Ordre de déblocage <b>envoyé</b> : l'appareil se déverrouille automatiquement (en ligne).";
+  }
+  if (push?.no_token) {
+    return "ℹ️ Appareil sans canal en ligne (pas encore de jeton) : <b>dictez le code</b> ci-dessous.";
+  }
+  if (push?.unconfigured) {
+    return "ℹ️ Push en ligne non configuré : <b>dictez le code</b> ci-dessous.";
+  }
+  return "⚠️ Appareil injoignable en ligne : <b>dictez le code</b> ci-dessous.";
+}
+
+/**
+ * Action — déblocage à distance via l'Edge Function `notify_device` (action `unlock`) : émet le code
+ * (source de vérité) ET le pousse à l'appareil en FCM. Le code est toujours réaffiché comme repli hors
+ * ligne. Même frontière de sécurité que `generate_unlock_code` (secret opérateur) ; code jamais journalisé.
+ */
+export async function actionNotifyDeviceUnlock(
+  staff: StaffMember,
+  deviceId: string,
+  durationDays: number,
+  deps: LockPayDeps,
+): Promise<Screen> {
+  const { homeRow, escapeHtml, functionsBaseUrl, operatorSecret } = deps;
+  const back: InlineButton[] = [{ text: "↩️ Retour", callback_data: `nav:lp_dev:${deviceId}` }];
+  const fail = (text: string): Screen => ({
+    text,
+    reply_markup: { inline_keyboard: [back, homeRow] },
+  });
+
+  if (!deviceId) return fail("❌ Appareil manquant.");
+  if (!(DEFAULT_ALLOWED_DURATIONS as readonly number[]).includes(durationDays)) {
+    return fail("❌ Durée non autorisée.");
+  }
+  if (!functionsBaseUrl || !operatorSecret) {
+    return fail("⚠️ Service de déblocage non configuré (secret opérateur absent). Prévenir la technique.");
+  }
+
+  const doFetch = deps.fetchImpl ?? fetch;
+  let res: Response;
+  try {
+    res = await doFetch(`${functionsBaseUrl}/notify_device`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-lock-pay-secret": operatorSecret,
+      },
+      body: JSON.stringify({
+        action: "unlock",
+        device_id: deviceId,
+        duration_days: durationDays,
+        issued_by: staff.id, // réf staff ERP, pas une donnée client
+        channel: LOCK_PAY_BOT_CHANNEL,
+        digits: DEFAULT_CODE_DIGITS,
+      }),
+    });
+  } catch {
+    return fail("⚠️ Service de déblocage injoignable. Vérifiez la connexion et réessayez.");
+  }
+
+  let body: Record<string, unknown> = {};
+  try {
+    body = await res.json();
+  } catch {
+    body = {};
+  }
+
+  if (!res.ok) {
+    return fail(mapUnlockError(res.status, typeof body.error === "string" ? body.error : undefined));
+  }
+
+  const result = body as unknown as NotifyDeviceUnlockResult;
+  if (!result.code) return fail("❌ Réponse inattendue du service de déblocage.");
+
+  return {
+    text:
+      "✅ <b>Déblocage à distance déclenché</b>\n\n" +
+      describePush(result.push) +
+      "\n\n" +
+      `🔢 Code (repli) : <code>${escapeHtml(result.code)}</code>\n` +
+      `⏳ Durée : <b>${result.duration_days} jours</b>\n` +
+      `📆 Couvre jusqu'au : <b>${escapeHtml(result.expires_on)}</b>\n\n` +
       "Au-delà de la date, l'appareil se reverrouille automatiquement.",
     reply_markup: {
       inline_keyboard: [
@@ -705,11 +862,18 @@ export async function actionLockPayMarkPaid(
     }
   }
 
+  // Après un paiement, l'appareil est redevenu ouvrable → proposer directement les 2 déblocages.
+  // Inutile si le crédit est soldé (l'app ne bloque plus) : on ne montre alors que le retour menu.
+  const settled = (newStatus ?? currentStatus) === "settled";
+  const unlockRows = settled ? [] : unlockActionRows(deviceId, deps.cbFits);
+  const unlockHint = settled ? "" : "\n\n🔓 Débloquer l'appareil maintenant :";
+
   return {
     text:
       `💰 Paiement enregistré — <b>${label}</b>\n` +
       `📅 Échéance du ${escapeHtml(row.due_date)} : <b>${formatXaf(amount)}</b>` +
-      statusLine,
-    reply_markup: { inline_keyboard: [done, homeRow] },
+      statusLine +
+      unlockHint,
+    reply_markup: { inline_keyboard: [...unlockRows, done, homeRow] },
   };
 }

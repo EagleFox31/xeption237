@@ -102,7 +102,7 @@ export function parseDeviceIdentity(text: string): DeviceIdentity | null {
 export const INSTALLMENT_COUNT_CHOICES = [1, 2, 3, 4, 6] as const;
 
 const MS_PER_DAY = 86_400_000;
-const INSTALLMENT_STEP_DAYS = 30; // une échéance tous les 30 jours
+export const INSTALLMENT_STEP_DAYS = 30; // une échéance tous les 30 jours
 const ROUND_TO_XAF = 500; // arrondi des tranches intermédiaires
 
 export interface InstallmentRow {

@@ -13,6 +13,8 @@
  * autorisé, dans sa discussion privée, pour être dicté/transmis au client.
  */
 import { DEFAULT_ALLOWED_DURATIONS, DEFAULT_CODE_DIGITS } from "./lockPayCode.ts";
+import { INSTALLMENT_STEP_DAYS } from "./lockPayEnroll.ts";
+import { prorateUnlockDays } from "./lockPayProration.ts";
 import { LOCK_PAY_APP_DOWNLOAD_CB } from "./lockPayApp.ts";
 import type { InlineButton, Screen, StaffMember } from "./telegramCashScreens.ts";
 
@@ -131,6 +133,28 @@ export function unlockActionRows(
   const codeCb = `nav:lp_unlock:${deviceId}:c`;
   if (cbFits(remoteCb)) rows.push([{ text: "📲 Débloquer à distance", callback_data: remoteCb }]);
   if (cbFits(codeCb)) rows.push([{ text: "🔢 Recevoir un code (hors ligne)", callback_data: codeCb }]);
+  return rows;
+}
+
+/**
+ * Variante des rangées de déblocage avec une durée DÉJÀ fixée (prorata post-paiement) : le clic
+ * émet directement le code pour `durationDays` au lieu de repasser par le choix manuel 7/14/30.
+ * La durée doit rester dans `DEFAULT_ALLOWED_DURATIONS` (validée côté endpoint + app hors ligne).
+ */
+export function unlockActionRowsForDuration(
+  deviceId: string,
+  durationDays: number,
+  cbFits: (d: string) => boolean,
+): InlineButton[][] {
+  const rows: InlineButton[][] = [];
+  const remoteCb = `nav:lp_push:${deviceId}:${durationDays}`;
+  const codeCb = `nav:lp_gen:${deviceId}:${durationDays}`;
+  if (cbFits(remoteCb)) {
+    rows.push([{ text: `📲 Débloquer à distance (${durationDays} j)`, callback_data: remoteCb }]);
+  }
+  if (cbFits(codeCb)) {
+    rows.push([{ text: `🔢 Code hors ligne (${durationDays} j)`, callback_data: codeCb }]);
+  }
   return rows;
 }
 
@@ -815,7 +839,7 @@ export async function actionLockPayMarkPaid(
   const { data: allInst } = await supabase
     .schema("lock_pay")
     .from("installment")
-    .select("due_date, paid_at")
+    .select("due_date, amount_due_xaf, paid_at")
     .eq("device_id", deviceId);
 
   const { data: devRow } = await supabase
@@ -865,8 +889,33 @@ export async function actionLockPayMarkPaid(
   // Après un paiement, l'appareil est redevenu ouvrable → proposer directement les 2 déblocages.
   // Inutile si le crédit est soldé (l'app ne bloque plus) : on ne montre alors que le retour menu.
   const settled = (newStatus ?? currentStatus) === "settled";
-  const unlockRows = settled ? [] : unlockActionRows(deviceId, deps.cbFits);
-  const unlockHint = settled ? "" : "\n\n🔓 Débloquer l'appareil maintenant :";
+
+  // Prorata : les jours de déblocage sont DÉRIVÉS du montant encaissé (pas choisis à la main).
+  // prix total = somme des montants dus ; durée totale = nb d'échéances × pas mensuel.
+  const totalCreditXaf = insts.reduce((sum, i) => {
+    const due = typeof i.amount_due_xaf === "number" ? i.amount_due_xaf : Number(i.amount_due_xaf);
+    return sum + (Number.isFinite(due) ? due : 0);
+  }, 0);
+  const proration = prorateUnlockDays({
+    amountPaidXaf: amount,
+    totalCreditXaf,
+    totalCreditDays: insts.length * INSTALLMENT_STEP_DAYS,
+  });
+
+  let unlockRows: InlineButton[][] = [];
+  let unlockHint = "";
+  if (!settled) {
+    unlockRows = unlockActionRowsForDuration(deviceId, proration.durationDays, deps.cbFits);
+    // Repli / ajustement manuel : la fiche appareil garde le choix libre de durée.
+    const otherCb = `nav:lp_dev:${deviceId}`;
+    if (deps.cbFits(otherCb)) {
+      unlockRows.push([{ text: "🔧 Autre durée…", callback_data: otherCb }]);
+    }
+    const verb = proration.fallback ? "proposé" : "calculé sur le montant payé";
+    unlockHint =
+      `\n\n🔓 Déblocage ${verb} : <b>${proration.durationDays} j</b>` +
+      `\nChoisissez le canal (« Autre durée » pour ajuster) :`;
+  }
 
   return {
     text:

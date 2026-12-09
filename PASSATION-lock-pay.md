@@ -1656,3 +1656,33 @@ Suite de l'entree 08:45. Commit **91b6dad** sur `claude/lock-pay-backend-01b66c`
 (PR #76). `telegram-bot-entry` **redeploye** (exit 0, project tawnusmfyvugqczaydat). Les 2 boutons de
 deblocage (distant / code hors ligne) sont donc en prod cote bot. notify_device inchange (deja deploye).
 Reste a faire : prorata jours (#2) et echeances custom montants/dates (#1).
+
+## 2026-12-09 09:12 — Prorata jours (pur backend) implémenté + testé
+
+Gap #2 fait. Décision produit : « paliers existants, pur backend » + « jours achetés par le montant ».
+Aucune modif de l'app Android, aucun changement de contrat d'endpoint, aucune migration.
+
+Nouveau helper PUR `supabase/functions/_shared/lockPayProration.ts` :
+`prorateUnlockDays({ amountPaidXaf, totalCreditXaf, totalCreditDays })` → `{ daysBought, durationDays, fallback }`.
+`daysBought = round(montant payé ÷ prix total × durée totale jours)` ; mappé sur le palier autorisé le plus
+proche (égalité → le plus grand), borné à [min,max] de `DEFAULT_ALLOWED_DURATIONS`. Entrées inexploitables
+→ repli prudent sur le palier max (`fallback:true`). `nearestAllowedDuration` exporté aussi.
+
+Câblage `telegramLockPay.ts` → `actionLockPayMarkPaid` : le `select` des échéances inclut désormais
+`amount_due_xaf` ; calcul `totalCreditXaf = somme(amount_due_xaf)`, `totalCreditDays = nb × INSTALLMENT_STEP_DAYS`
+(constante désormais **exportée** par `lockPayEnroll.ts`). Après paiement non soldé, les 2 canaux de déblocage
+portent la durée proratisée (`nav:lp_push:<dev>:<j>` / `nav:lp_gen:<dev>:<j>`) + bouton « 🔧 Autre durée… »
+(`nav:lp_dev:<dev>`) pour l'ajustement manuel via la fiche. Texte écran : « Déblocage calculé sur le montant : N j ».
+
+**Changement de comportement par défaut** : l'écran post-paiement ne propose plus le choix libre 7/14/30 en
+premier mais la durée dérivée du montant (le choix manuel reste accessible via « Autre durée »).
+
+Tests : `tests/lock-pay-proration.test.ts` (nouveau, helper pur) + cas prorata ajouté dans
+`tests/telegram-lockpay.test.ts`. Preuve : `npx vitest run tests/lock-pay-proration.test.ts
+tests/telegram-lockpay.test.ts` = **52/52 OK**. Diff UTF-8 propre.
+
+NON déployé, NON commité, branche non poussée (attente feu vert). Fichiers non suivis à `git add -f` :
+`supabase/functions/_shared/lockPayProration.ts`, `tests/lock-pay-proration.test.ts`.
+Redéploiement après feu vert :
+`npx supabase functions deploy telegram-bot-entry --project-ref tawnusmfyvugqczaydat --no-verify-jwt --use-api --workdir .`
+Reste : échéances custom montants/dates (#1), rachat boutique staff (tranche 3).

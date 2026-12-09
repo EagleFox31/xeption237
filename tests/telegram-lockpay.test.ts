@@ -472,7 +472,10 @@ describe("actionLockPayMarkPaid", () => {
       installment: target,
       device: { status: "locked", model: "Galaxy A14" },
       // Après paiement : il reste une échéance future impayée (pas en retard) → réactivation.
-      installmentAll: [{ due_date: "2099-01-01", paid_at: null }]
+      installmentAll: [
+        { due_date: "2026-11-15", amount_due_xaf: 45000, paid_at: "2026-11-16T10:00:00Z" },
+        { due_date: "2099-01-01", amount_due_xaf: 45000, paid_at: null },
+      ]
     });
     const screen = await actionLockPayMarkPaid(staff, "i1", baseDeps(db.supabase));
     expect(db.payments[0]).toMatchObject({ device_id: "dev-1", installment_id: "i1", amount_xaf: 45000 });
@@ -480,10 +483,10 @@ describe("actionLockPayMarkPaid", () => {
     expect(db.deviceUpdates[0]).toMatchObject({ status: "active" });
     expect(db.audits.some((a) => a.action === "reactivate")).toBe(true);
     expect(screen.text).toContain("réactivé");
-    // Appareil non soldé → les 2 actions de déblocage sont proposées juste après le paiement.
+    // Appareil non soldé → déblocage proratisé (45000/90000 × 60 j = 30 j → palier 30).
     const cbs = screen.reply_markup.inline_keyboard!.flat().map((b) => b.callback_data);
-    expect(cbs).toContain("nav:lp_unlock:dev-1:r");
-    expect(cbs).toContain("nav:lp_unlock:dev-1:c");
+    expect(cbs).toContain("nav:lp_push:dev-1:30");
+    expect(cbs).toContain("nav:lp_gen:dev-1:30");
   });
 
   it("solde le crédit quand plus aucune échéance n'est impayée", async () => {
@@ -521,5 +524,25 @@ describe("actionLockPayMarkPaid", () => {
     expect(db.payments).toHaveLength(0);
     expect(db.audits).toHaveLength(0);
     expect(screen.text).toContain("déjà encaissée");
+  });
+
+  it("prorata : les boutons de déblocage portent la durée dérivée du montant payé", async () => {
+    // Montant payé 14000 sur un crédit de 14000 + 46000 = 60000 FCFA, 2 échéances → 60 j.
+    // 14000/60000 × 60 = 14 j → palier 14. Une échéance future reste impayée → non soldé.
+    const db = makeDb({
+      installment: { id: "i1", device_id: "dev-1", due_date: "2026-11-15", amount_due_xaf: 14000, paid_at: null },
+      device: { status: "locked", model: "Galaxy A14" },
+      installmentAll: [
+        { due_date: "2026-11-15", amount_due_xaf: 14000, paid_at: "2026-11-16T10:00:00Z" },
+        { due_date: "2099-01-01", amount_due_xaf: 46000, paid_at: null },
+      ],
+    });
+    const screen = await actionLockPayMarkPaid(staff, "i1", baseDeps(db.supabase));
+    const cbs = screen.reply_markup.inline_keyboard!.flat().map((b) => b.callback_data);
+    expect(cbs).toContain("nav:lp_push:dev-1:14");
+    expect(cbs).toContain("nav:lp_gen:dev-1:14");
+    // Repli manuel vers la fiche appareil pour ajuster la durée.
+    expect(cbs).toContain("nav:lp_dev:dev-1");
+    expect(screen.text).toContain("14 j");
   });
 });

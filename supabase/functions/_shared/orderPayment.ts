@@ -16,6 +16,41 @@ export const mapCampayStatus = (raw: string): InternalPaymentStatus => {
 export const isOrderPaymentReference = (ref: string): boolean =>
   ref.startsWith('ORDPAY-');
 
+// Abonnements Trigenys : même application CamPay, retour relayé au service de paiement Trigenys.
+export const isSubscriptionReference = (ref: string): boolean =>
+  ref.startsWith('TRGSUB-');
+
+/**
+ * Relaie un retour CamPay d'abonnement. Renvoie false si le relais n'est pas confirmé :
+ * le webhook répond alors en erreur pour que CamPay renvoie. Le service destinataire
+ * relit la transaction chez CamPay, le retour relayé ne vaut pas preuve de paiement.
+ */
+export async function relaySubscriptionCallback(
+  url: string,
+  webhookKey: string,
+  event: unknown,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const key = webhookKey.replace(/^Token\s+/i, '').trim();
+  if (!url || !key) return false;
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${key}` },
+        body: JSON.stringify(event),
+      },
+      10_000,
+      fetchImpl,
+    );
+    // 404 = référence inconnue du service : inutile que CamPay renvoie.
+    return res.ok || res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
 export const orderPaidDedupKey = (orderId: string): string =>
   `order_paid.${orderId.trim()}`;
 

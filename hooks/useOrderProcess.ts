@@ -169,22 +169,6 @@ export const useOrderProcess = () => {
                 } : undefined,
             };
 
-            // Sauvegarde de la remise éventuelle sur la commande et liaison du bon Smart Troc
-            if (trocVoucher?.credit) {
-                const voucherRef = trocVoucher.ref;
-                supabase.from('orders').update({
-                    discount_amount: trocVoucher.credit,
-                }).eq('id', newOrderId).then(() => {}).catch(console.warn);
-
-                if (voucherRef) {
-                    supabase.from('trade_in_requests').update({
-                        completed_order_id: newOrderId,
-                        credit_applied: trocVoucher.credit,
-                    }).or(`voucher_reference.eq.${voucherRef},id.eq.${voucherRef}`)
-                    .then(() => {}).catch(console.warn);
-                }
-            }
-
             const trackingUrl = buildOrderTrackingUrl(newOrderId);
             let qrDataUrl = '';
             try {

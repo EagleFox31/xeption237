@@ -114,7 +114,7 @@ export const DB_SCHEMA = {
         STATUS: 'status',
         CHANNEL: 'channel',
         PHONE: 'phone',
-        CAMPAY_REFERENCE: 'campay_reference',
+        PROVIDER_REFERENCE: 'provider_reference',
         STAFF_ID: 'staff_id',
         PAID_AT: 'paid_at',
         CREATED_AT: 'created_at',

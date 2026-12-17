@@ -73,7 +73,7 @@ Deno.serve(async (req: Request) => {
               Authorization: `Bearer ${serviceKey}`,
               Prefer: 'return=minimal',
             },
-            body: JSON.stringify({ status: 'failed', campay_reference: campayRef, updated_at: new Date().toISOString() }),
+            body: JSON.stringify({ status: 'failed', provider_reference: campayRef, updated_at: new Date().toISOString() }),
           },
         );
       } else {

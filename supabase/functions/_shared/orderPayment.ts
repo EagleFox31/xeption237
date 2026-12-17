@@ -189,7 +189,7 @@ export async function patchOrderPaymentPaid(
       },
       body: JSON.stringify({
         status: 'paid',
-        campay_reference: campayRef,
+        provider_reference: campayRef,
         paid_at: now,
         updated_at: now,
       }),

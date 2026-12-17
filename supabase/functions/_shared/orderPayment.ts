@@ -16,6 +16,11 @@ export const mapCampayStatus = (raw: string): InternalPaymentStatus => {
 export const isOrderPaymentReference = (ref: string): boolean =>
   ref.startsWith('ORDPAY-');
 
+// Campay renvoie un UUID ; toute autre valeur (ex. « ../balance# ») détournerait l'appel authentifié.
+export const isCampayTransactionRef = (ref: unknown): ref is string =>
+  typeof ref === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref);
+
 export const orderPaidDedupKey = (orderId: string): string =>
   `order_paid.${orderId.trim()}`;
 

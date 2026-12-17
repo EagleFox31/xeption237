@@ -3,6 +3,7 @@ const Deno = globalThis.Deno;
 
 import {
   fetchWithTimeout,
+  isCampayTransactionRef,
   isOrderPaymentReference,
   mapCampayStatus,
   patchOrderPaymentPaid,
@@ -70,7 +71,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const campayRef = row[campayField];
-    if (!campayRef || !campayToken) {
+    if (!isCampayTransactionRef(campayRef) || !campayToken) {
       return new Response(JSON.stringify({ status: 'pending' }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 200,

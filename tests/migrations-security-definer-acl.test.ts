@@ -5,6 +5,12 @@ import { describe, expect, it } from 'vitest';
 const FIRST_CHECKED_MIGRATION = '20261021';
 const DIR = 'supabase/migrations';
 
+// Exceptions voulues : fonctions appelées par un visiteur non connecté, avec la protection qui compense.
+const OPEN_TO_ANON: Record<string, string> = {
+  staff_login_hint: 'écran de connexion avant mot de passe ; une ligne au plus et essais limités (20261217_004)',
+  get_order_troc_voucher: 'facture du suivi de commande client ; IMEI masqué hors équipe (20261217_006)',
+};
+
 const files = readdirSync(DIR).filter(f => f.endsWith('.sql')).sort();
 const sources = files.map(name => ({ name, sql: readFileSync(`${DIR}/${name}`, 'utf8').replace(/\r\n/g, '\n') }));
 
@@ -27,7 +33,7 @@ describe('Migrations : toute RPC SECURITY DEFINER est fermée à anon', () => {
       const later = sources.filter(s => s.name >= name).map(s => s.sql).join('\n');
       for (const fn of definerFunctions(sql)) {
         const revoked = new RegExp(`REVOKE ALL ON FUNCTION public\\.${fn}\\([^)]*\\)\\s+FROM PUBLIC, anon`).test(later);
-        if (!revoked) missing.push(`${name} → ${fn}`);
+        if (!revoked && !(fn in OPEN_TO_ANON)) missing.push(`${name} → ${fn}`);
       }
     });
     expect(missing).toEqual([]);
@@ -39,7 +45,7 @@ describe('Migrations : toute RPC SECURITY DEFINER est fermée à anon', () => {
       const after = sources.filter(s => s.name > name).map(s => s.sql).join('\n');
       for (const match of sql.matchAll(/GRANT EXECUTE ON FUNCTION public\.(\w+)\([^;]*\banon\b[^;]*;/g)) {
         const revoked = new RegExp(`REVOKE ALL ON FUNCTION public\\.${match[1]}\\([^;]*\\banon\\b`).test(after);
-        if (!revoked) open.push(`${name} → ${match[1]}`);
+        if (!revoked && !(match[1] in OPEN_TO_ANON)) open.push(`${name} → ${match[1]}`);
       }
     });
     expect(open).toEqual([]);

@@ -209,7 +209,8 @@ n'aurait rien change.
 
 - **Enumeration unitaire** : `staff_login_hint` confirme qu'un nom existe, un a
   la fois. Assume — c'est le prix de l'accueil « Bonjour Jennifer », arbitre par
-  la direction. Aucune limitation de debit sur cette RPC ; a ajouter si l'equipe
-  grandit.
+  la direction. Depuis `20261217_004`, les appels anonymes sont limites a
+  60 essais par 10 minutes et par adresse (staff connecte non limite) ; un
+  visiteur qui change d'adresse a chaque essai contourne la limite.
 - **Les autres tables** de `AUDIT_BD_SECURITE_2026-08-21.md`, dont `products`
   sans RLS. Une table a la fois.

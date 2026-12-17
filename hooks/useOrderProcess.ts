@@ -111,7 +111,9 @@ export const useOrderProcess = () => {
                 p_payment_method: paymentMethod,
                 p_total: total,
                 p_items: cart, // JSONB
-                p_date: dbDate
+                p_date: dbDate,
+                // Sans la référence, la base refuse la remise du bon.
+                ...(trocVoucher ? { p_troc_ref: trocVoucher.ref } : {})
             });
 
             if (rpcError) {

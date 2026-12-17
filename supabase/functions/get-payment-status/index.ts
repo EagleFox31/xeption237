@@ -6,6 +6,7 @@ import {
   isCampayTransactionRef,
   isOrderPaymentReference,
   mapCampayStatus,
+  normalizeFailureReason,
   patchOrderPaymentPaid,
 } from '../_shared/orderPayment.ts';
 
@@ -119,6 +120,9 @@ Deno.serve(async (req: Request) => {
         updated_at: new Date().toISOString(),
       };
       if (internalStatus === 'paid') updatePayload.paid_at = new Date().toISOString();
+      if (internalStatus === 'failed') {
+        updatePayload.failure_reason = normalizeFailureReason(campayData?.reason);
+      }
 
       await fetchWithTimeout(
         `${supabaseUrl}/rest/v1/troc_payments?reference=eq.${encodeURIComponent(reference)}`,

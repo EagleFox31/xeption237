@@ -43,7 +43,7 @@ Deno.serve(async (req: Request) => {
     const isMkt   = reference.startsWith('MKT-');
     const isOrder = !isMkt && isOrderPaymentReference(reference);
     const table = isMkt ? 'marketplace_payments' : isOrder ? 'order_payments' : 'troc_payments';
-    const campayField = isMkt ? 'campay_ref' : isOrder ? 'campay_reference' : 'notchpay_status';
+    const campayField = isMkt ? 'campay_ref' : isOrder ? 'provider_reference' : 'notchpay_status';
 
     let query = `${supabaseUrl}/rest/v1/${table}?reference=eq.${encodeURIComponent(reference)}&select=status,${campayField}${isOrder ? ',order_id' : ''}&limit=1`;
     if (!isOrder && !isMkt && sessionKey) {

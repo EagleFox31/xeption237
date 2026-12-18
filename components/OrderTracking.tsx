@@ -167,10 +167,12 @@ const OrderTracking: React.FC = () => {
       // Reference ET telephone. La table `orders` n'est plus lisible
       // publiquement : la reference vient de l'heure de commande, elle se
       // devine. Le telephone est le second element que seul le client a.
-      const { data: orderData } = await supabase.rpc('track_order', {
+      const { data: orderData, error: trackError } = await supabase.rpc('track_order', {
         p_reference: id.trim(),
         p_phone: phone.trim(),
       });
+      // Limite d'essais atteinte (P0001) : le dire, plutôt que « aucune commande ».
+      if (trackError?.code === 'P0001') throw new Error(trackError.message);
 
       if (orderData) {
         setTrackingType('order');

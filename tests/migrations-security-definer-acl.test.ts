@@ -8,7 +8,8 @@ const DIR = 'supabase/migrations';
 // Exceptions voulues : fonctions appelées par un visiteur non connecté, avec la protection qui compense.
 const OPEN_TO_ANON: Record<string, string> = {
   staff_login_hint: 'écran de connexion avant mot de passe ; une ligne au plus et essais limités (20261217_004)',
-  get_order_troc_voucher: 'facture du suivi de commande client ; IMEI masqué hors équipe (20261217_006)',
+  create_order_atomic: 'passage de commande par un visiteur sans compte ; prix et bon recalculés côté base (20261217_008)',
+  track_order: 'suivi de commande client ; téléphone exigé, essais limités, IMEI masqué hors équipe (20261218_001)',
 };
 
 const files = readdirSync(DIR).filter(f => f.endsWith('.sql')).sort();

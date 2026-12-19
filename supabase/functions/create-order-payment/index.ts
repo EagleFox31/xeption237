@@ -2,6 +2,7 @@
 const Deno = globalThis.Deno;
 
 import { fetchWithTimeout } from '../_shared/orderPayment.ts';
+import { assertAbuseGuard, rateLimitJsonResponse } from '../_shared/rateLimit.ts';
 
 export {};
 
@@ -25,6 +26,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+
+  const guard = await assertAbuseGuard(req, 'create-order-payment');
+  if (!guard.allowed) return rateLimitJsonResponse(guard, corsHeaders);
 
   try {
     const authHeader = req.headers.get('Authorization') || '';
@@ -54,6 +58,10 @@ Deno.serve(async (req: Request) => {
         status: 400,
       });
     }
+
+    // Second compteur, par numéro : un attaquant qui change d'adresse reste compté.
+    const phoneGuard = await assertAbuseGuard(req, 'payment-phone', `tel:${normalizePhone(digits)}`);
+    if (!phoneGuard.allowed) return rateLimitJsonResponse(phoneGuard, corsHeaders);
 
     const rawToken = Deno.env.get('CAMPAY_API_TOKEN')?.trim() || '';
     const campayToken = rawToken.startsWith('Token ') ? rawToken : `Token ${rawToken}`;

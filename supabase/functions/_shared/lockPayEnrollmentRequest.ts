@@ -77,6 +77,16 @@ export function isRateLimited(recentNewCountForIp: number, max = RATE_LIMIT_MAX_
   return recentNewCountForIp >= max;
 }
 
+/**
+ * Liste de blocage par IP (config `LOCK_PAY_BLOCKED_IPS`, adresses séparées par des virgules).
+ * Liste vide/absente → rien de bloqué. Frein contre une source de spam connue, pas une authentification.
+ */
+export function isBlockedIp(blockedList: string | undefined | null, ip: string | undefined | null): boolean {
+  const target = (ip ?? "").trim();
+  if (!target) return false;
+  return (blockedList ?? "").split(",").some((entry) => entry.trim() === target);
+}
+
 /** Id court pour la notif Direction (lisibilité ; jamais de PII). */
 export function shortDeviceId(deviceId: string): string {
   return deviceId.slice(0, 8);

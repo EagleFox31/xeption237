@@ -2,6 +2,7 @@
 const Deno = globalThis.Deno;
 
 import { fetchWithTimeout } from '../_shared/orderPayment.ts';
+import { assertAbuseGuard, rateLimitJsonResponse } from '../_shared/rateLimit.ts';
 
 export {};
 
@@ -25,6 +26,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+
+  const guard = await assertAbuseGuard(req, 'create-order-payment');
+  if (!guard.allowed) return rateLimitJsonResponse(guard, corsHeaders);
 
   try {
     const authHeader = req.headers.get('Authorization') || '';

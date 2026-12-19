@@ -1,3 +1,4 @@
+import { assertAbuseGuard, rateLimitJsonResponse } from '../_shared/rateLimit.ts';
 // @ts-ignore
 const Deno = globalThis.Deno;
 
@@ -43,6 +44,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+
+  const guard = await assertAbuseGuard(req, 'create-marketplace-payment');
+  if (!guard.allowed) return rateLimitJsonResponse(guard, corsHeaders);
 
   try {
     const body = await req.json();

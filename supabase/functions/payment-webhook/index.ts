@@ -44,6 +44,7 @@ Deno.serve(async (req: Request) => {
     const campayStatus: string = event?.status ?? '';
     const externalRef: string = event?.external_reference ?? '';
     const campayRef: string = event?.reference ?? '';
+    const failureReason: string | null = event?.reason ?? null;
 
     if (!externalRef) {
       return new Response(JSON.stringify({ error: 'missing_reference' }), {
@@ -72,7 +73,7 @@ Deno.serve(async (req: Request) => {
               Authorization: `Bearer ${serviceKey}`,
               Prefer: 'return=minimal',
             },
-            body: JSON.stringify({ status: 'failed', campay_reference: campayRef, updated_at: new Date().toISOString() }),
+            body: JSON.stringify({ status: 'failed', provider_reference: campayRef, updated_at: new Date().toISOString() }),
           },
         );
       } else {
@@ -86,7 +87,7 @@ Deno.serve(async (req: Request) => {
         console.info('[payment-webhook] order paid', { externalRef, orderId: result.orderId });
       }
     } else {
-      const ok = await patchTrocPayment(supabaseUrl, serviceKey, externalRef, campayRef, internalStatus);
+      const ok = await patchTrocPayment(supabaseUrl, serviceKey, externalRef, campayRef, internalStatus, fetch, failureReason);
       if (!ok) {
         return new Response(JSON.stringify({ error: 'db_update_error' }), {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },

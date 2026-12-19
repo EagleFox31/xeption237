@@ -3,8 +3,10 @@ const Deno = globalThis.Deno;
 
 import {
   fetchWithTimeout,
+  isCampayTransactionRef,
   isOrderPaymentReference,
   mapCampayStatus,
+  normalizeFailureReason,
   patchOrderPaymentPaid,
 } from '../_shared/orderPayment.ts';
 
@@ -41,7 +43,7 @@ Deno.serve(async (req: Request) => {
     const isMkt   = reference.startsWith('MKT-');
     const isOrder = !isMkt && isOrderPaymentReference(reference);
     const table = isMkt ? 'marketplace_payments' : isOrder ? 'order_payments' : 'troc_payments';
-    const campayField = isMkt ? 'campay_ref' : isOrder ? 'campay_reference' : 'notchpay_status';
+    const campayField = isMkt ? 'campay_ref' : isOrder ? 'provider_reference' : 'notchpay_status';
 
     let query = `${supabaseUrl}/rest/v1/${table}?reference=eq.${encodeURIComponent(reference)}&select=status,${campayField}${isOrder ? ',order_id' : ''}&limit=1`;
     if (!isOrder && !isMkt && sessionKey) {
@@ -70,7 +72,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const campayRef = row[campayField];
-    if (!campayRef || !campayToken) {
+    if (!isCampayTransactionRef(campayRef) || !campayToken) {
       return new Response(JSON.stringify({ status: 'pending' }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 200,
@@ -118,6 +120,9 @@ Deno.serve(async (req: Request) => {
         updated_at: new Date().toISOString(),
       };
       if (internalStatus === 'paid') updatePayload.paid_at = new Date().toISOString();
+      if (internalStatus === 'failed') {
+        updatePayload.failure_reason = normalizeFailureReason(campayData?.reason);
+      }
 
       await fetchWithTimeout(
         `${supabaseUrl}/rest/v1/troc_payments?reference=eq.${encodeURIComponent(reference)}`,

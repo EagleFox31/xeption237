@@ -1004,3 +1004,67 @@ Le redéploiement de `enroll_device` n'avait rien changé — l'erreur persistai
   que l'edge doit garder la chaîne vide en amont. Règle générale : une entrée **optionnelle** ne se valide que
   si une valeur non vide est fournie (motif déjà en place pour `customer_ref`) ; ne jamais passer `""` à un
   validateur de format strict.
+## 2026-12-17 — `create_order_atomic` acceptait le prix envoyé par le navigateur
+
+- **Symptôme** : une commande web d'un téléphone à 1 135 000 FCFA a pu être enregistrée avec un total de 1 FCFA
+  (commande d'essai `TESTPRICE-1026937789`, plus trois commandes anciennes à prix falsifié). Chaque commande
+  réservait une unité de stock pendant 48 h.
+- **Cause racine** : la fonction est ouverte à `anon` (nécessaire pour le checkout) et enregistrait `p_total` et le
+  `price` de chaque ligne tels que reçus. Le total n'était calculé que dans `hooks/useCheckoutForm.ts`.
+- **Classification** : sécurité (confiance accordée à une donnée client). Aucune livraison à prix falsifié constatée.
+- **Résolution** : `20261217_001` ajoute `_order_priced_items` (non exécutable par `anon`/`authenticated`) : le prix
+  de chaque ligne est relu dans `products`, un produit inconnu est refusé, et le total doit couvrir le sous-total
+  catalogue moins le crédit d'un bon de troc validé du même téléphone. Les droits de `create_order_atomic` sont
+  inchangés. La commande d'essai est annulée et sa réservation libérée.
+- **Limites connues** : les frais de livraison ne sont pas recalculés (plancher seulement, `shortcut:` dans la
+  migration). Les packs (`pack_<id>`) ne passaient déjà pas le checkout (« Stock insuffisant ») ; ils sont
+  maintenant refusés avec « Produit introuvable dans le panier ».
+- **Prévention** : `tests/integration/atomicSales.integration.test.ts` vérifie, avec la clé publique, qu'un total de
+  1 FCFA est refusé. Règle : une fonction exécutable par `anon` ne fait confiance à aucun montant reçu ; tout prix
+  est relu en base.
+
+## 2026-12-17 — marketplace_payments lisible et modifiable par tout visiteur
+
+- **Symptôme** : avec la clé publique du site, on pouvait lire toutes les lignes de `marketplace_payments`
+  et en ajouter (52 lignes rejouaient une même transaction Campay).
+- **Cause racine** : deux règles RLS ouvertes (`marketplace_payments_insert_anon` avec `WITH CHECK true`,
+  `marketplace_payments_select_anon` avec `USING true`) et tous les droits de table donnés à `anon`.
+- **Classification** : sécurité, contrôle d'accès trop large sur une table de paiement.
+- **Résolution** : migration `20261217_002_marketplace_payments_ferme_anon.sql` (retrait des deux règles et
+  des droits `anon`/`authenticated`). Les fonctions `create-marketplace-payment` et `get-payment-status`
+  utilisent la clé service et ne sont pas touchées.
+- **Limites connues** : les lignes déjà ajoutées par des visiteurs ne sont pas nettoyées ; le format de
+  `campay_ref` n'est pas encore contrôlé dans `get-payment-status`.
+- **Prévention** : toute table de paiement n'est accessible que par une fonction serveur ; à contrôler par
+  une requête sur `pg_policies` (aucune règle `true` pour `anon` sur une table `*_payments`).
+
+## 2026-12-17 — unbind_staff_by_telegram exécutable par tout visiteur
+
+- **Symptôme** : avec la clé publique, un visiteur pouvait appeler `unbind_staff_by_telegram` et détacher
+  le compte Telegram d'un membre du staff (déconnexion forcée du bot).
+- **Cause racine** : la migration `20261020_009` la réservait à `service_role`, mais `anon` et
+  `authenticated` avaient de nouveau le droit d'exécution (droits par défaut réappliqués à une recréation).
+- **Classification** : sécurité, droit d'exécution trop large sur une fonction SECURITY DEFINER.
+- **Résolution** : migration `20261217_003_unbind_staff_telegram_service_only.sql` (REVOKE pour
+  PUBLIC/anon/authenticated, GRANT service_role). Aucun appel depuis le site.
+- **Non modifié, volontairement** : `staff_login_hint` reste ouverte à `anon`, l'écran de connexion du
+  staff l'appelle avant tout mot de passe (`services/staffLoginHint.ts`) ; la fermer bloquerait la connexion.
+- **Prévention** : après tout `CREATE OR REPLACE FUNCTION` SECURITY DEFINER, répéter le REVOKE dans la même
+  migration et contrôler `proacl` ; candidat à une règle dans `db:verify`.
+
+## 2026-12-17 — Référence Campay insérée telle quelle dans l'URL de statut
+
+- **Symptôme** : `get-payment-status` appelait `…/transaction/<campay_ref>/` avec le jeton marchand, sans
+  contrôler `campay_ref`. Une ligne dont la référence valait `../balance#` détournait l'appel authentifié
+  vers un autre chemin de l'API Campay.
+- **Cause racine** : valeur lue en base traitée comme sûre, alors que la table acceptait les écritures de
+  visiteurs (fermées par `20261217_002`).
+- **Classification** : sécurité, entrée non validée à une frontière de confiance.
+- **Résolution** : `isCampayTransactionRef` (UUID strict) dans `_shared/orderPayment.ts`, vérifié avant
+  l'appel ; sinon réponse « pending » sans appel. Déployé (version 41). En production, toutes les vraies
+  références (marketplace 218, troc 216) sont des UUID.
+- **Near miss au déploiement** : la version en ligne (v40) contenait `normalizeFailureReason`, absent du
+  `main` local (commit `48cfd7c`, branche `feat/hebergement-cloudflare-pages`). Déployer l'arbre local aurait
+  retiré cette fonctionnalité ; le correctif a été appliqué sur la source téléchargée de la v40.
+- **Prévention** : avant tout déploiement d'Edge Function, `supabase functions download` puis diff avec la
+  source à déployer ; test `tests/order-paid-notification.test.ts` (`isCampayTransactionRef`).

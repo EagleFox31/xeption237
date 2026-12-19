@@ -195,7 +195,7 @@ Deno.serve(async (req: Request) => {
           channel,
           phone: normalizedPhone,
           status: 'pending',
-          campay_reference: campayReference,
+          provider_reference: campayReference,
           staff_id: staffId,
           updated_at: new Date().toISOString(),
         }),

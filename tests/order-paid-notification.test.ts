@@ -8,6 +8,7 @@ import {
   formatOrderPaidMessage,
   emitOrderPaidNotification,
   patchOrderPaymentPaid,
+  isCampayTransactionRef,
 } from '../supabase/functions/_shared/orderPayment';
 import { DEFAULT_STAFF_EVENT_TYPES, eventIcon } from '../supabase/functions/_shared/staffNotify';
 import { formatTelegramNotification } from '../supabase/functions/_shared/staffNotifyChannels/telegram';
@@ -262,5 +263,14 @@ describe('Lot 5 — Notification order_paid (CamPay webhook / statut)', () => {
         actionUrl: `https://www.xeptionetwork.shop/admin/orders/${orderId}`,
       });
     });
+  });
+});
+
+describe('isCampayTransactionRef', () => {
+  it('accepte un UUID Campay et refuse tout le reste', () => {
+    expect(isCampayTransactionRef('1a521135-02c8-475e-a20d-d0c1f5b7a9e3')).toBe(true);
+    for (const bad of ['../balance#', '../transaction/1a521135-02c8-475e-a20d-d0c1f5b7a9e3', 'x', '', null, undefined, 42]) {
+      expect(isCampayTransactionRef(bad)).toBe(false);
+    }
   });
 });

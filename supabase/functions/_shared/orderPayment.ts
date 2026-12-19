@@ -13,8 +13,25 @@ export const mapCampayStatus = (raw: string): InternalPaymentStatus => {
   return 'pending';
 };
 
+/**
+ * Normalise le motif d'échec renvoyé par CamPay (champ `reason` de la réponse
+ * transaction / du webhook) : trim + plafond de longueur pour la colonne libre.
+ * Renvoie null si vide (pas de motif → on n'écrase pas).
+ */
+export const normalizeFailureReason = (raw: unknown): string | null => {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.length > 300 ? trimmed.slice(0, 300) : trimmed;
+};
+
 export const isOrderPaymentReference = (ref: string): boolean =>
   ref.startsWith('ORDPAY-');
+
+// Campay renvoie un UUID ; toute autre valeur (ex. « ../balance# ») détournerait l'appel authentifié.
+export const isCampayTransactionRef = (ref: unknown): ref is string =>
+  typeof ref === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref);
 
 export const orderPaidDedupKey = (orderId: string): string =>
   `order_paid.${orderId.trim()}`;
@@ -172,7 +189,7 @@ export async function patchOrderPaymentPaid(
       },
       body: JSON.stringify({
         status: 'paid',
-        campay_reference: campayRef,
+        provider_reference: campayRef,
         paid_at: now,
         updated_at: now,
       }),
@@ -203,6 +220,7 @@ export async function patchTrocPayment(
   campayRef: string,
   internalStatus: 'paid' | 'failed',
   fetchImpl: typeof fetch = fetch,
+  failureReason: string | null = null,
 ): Promise<boolean> {
   const updatePayload: Record<string, unknown> = {
     status: internalStatus,
@@ -210,6 +228,9 @@ export async function patchTrocPayment(
     updated_at: new Date().toISOString(),
   };
   if (internalStatus === 'paid') updatePayload.paid_at = new Date().toISOString();
+  if (internalStatus === 'failed') {
+    updatePayload.failure_reason = normalizeFailureReason(failureReason);
+  }
 
   const patchRes = await fetchWithTimeout(
     `${supabaseUrl}/rest/v1/troc_payments?reference=eq.${encodeURIComponent(reference)}`,

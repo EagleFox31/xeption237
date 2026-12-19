@@ -373,6 +373,8 @@ export interface TrocPayment {
   tier: 'express' | 'premium' | 'safety';
   status: 'pending' | 'paid' | 'failed' | 'expired';
   notchpay_status?: string;
+  /** Motif d'échec CamPay (champ reason) quand status = failed. Informatif. */
+  failure_reason?: string | null;
   paid_at?: string;
   /** Dossier lié après save-trade-in (FK explicite). */
   trade_in_request_id?: string | null;

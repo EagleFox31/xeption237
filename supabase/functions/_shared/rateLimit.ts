@@ -145,6 +145,85 @@ export const assertAiRateLimit = async (
   return { allowed: true };
 };
 
+const ABUSE_GUARD_LIMITED_RETRY_SEC = 300;
+const ABUSE_GUARD_BLOCKED_RETRY_SEC = 3600;
+
+const ABUSE_GUARD_CONTEXT_HEADERS = ['user-agent', 'x-forwarded-for', 'cf-ipcountry', 'origin', 'referer'];
+const ABUSE_GUARD_CONTEXT_MAX_LEN = 300;
+
+// Ce que l'appelant montre de lui, gardé dans le journal des essais refusés.
+const abuseGuardContext = (req: Request): Record<string, string> => {
+  const context: Record<string, string> = {};
+  for (const name of ABUSE_GUARD_CONTEXT_HEADERS) {
+    const value = req.headers.get(name);
+    if (value) context[name] = value.slice(0, ABUSE_GUARD_CONTEXT_MAX_LEN);
+  }
+  return context;
+};
+
+/**
+ * Gardien commun des portes publiques : limite par adresse et blocage
+ * automatique. Les seuils vivent en base (abuse_guard_policy). Échec ouvert :
+ * une panne du gardien ne doit jamais empêcher une vente.
+ */
+// Prévient l'équipe au moment où une adresse vient d'être bloquée. Ne lève jamais :
+// une alerte en panne ne doit pas casser la porte.
+const notifyAbuseBan = async (scope: string, identifier: string, context: Record<string, string>) => {
+  const token = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
+  const chatId = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
+  if (!token || !chatId) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        // Texte brut : rien à échapper, les valeurs viennent de l'attaquant.
+        text:
+          `Gardien : adresse bloquée\nPorte : ${scope}\nAdresse : ${identifier}\n` +
+          `Appareil : ${context['user-agent'] ?? 'inconnu'}`,
+      }),
+    });
+  } catch {
+    // alerte au mieux
+  }
+};
+
+export const assertAbuseGuard = async (
+  req: Request,
+  scope: string,
+  identifier: string = extractClientIp(req),
+): Promise<AiRateLimitResult> => {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  if (!supabaseUrl || !serviceKey) return { allowed: true };
+  const context = abuseGuardContext(req);
+
+  try {
+    const res = await fetch(`${supabaseUrl}/rest/v1/rpc/abuse_guard_check`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({ p_scope: scope, p_identifier: identifier, p_context: context }),
+    });
+    if (!res.ok) return { allowed: true };
+    const verdict = await res.json();
+    if (verdict === 'banned') await notifyAbuseBan(scope, identifier, context);
+    if (verdict === 'blocked' || verdict === 'banned') {
+      return { allowed: false, retryAfterSec: ABUSE_GUARD_BLOCKED_RETRY_SEC, reason: 'abuse_blocked' };
+    }
+    if (verdict === 'limited') {
+      return { allowed: false, retryAfterSec: ABUSE_GUARD_LIMITED_RETRY_SEC, reason: 'abuse_limited' };
+    }
+    return { allowed: true };
+  } catch {
+    return { allowed: true };
+  }
+};
+
 export const rateLimitJsonResponse = (
   result: Extract<AiRateLimitResult, { allowed: false }>,
   corsHeaders: Record<string, string>,

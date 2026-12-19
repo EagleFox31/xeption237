@@ -1,3 +1,4 @@
+import { assertAbuseGuard, rateLimitJsonResponse } from '../_shared/rateLimit.ts';
 // @ts-ignore
 const Deno = globalThis.Deno;
 
@@ -44,6 +45,9 @@ Deno.serve(async (req: Request) => {
     return new Response('ok', { headers: corsHeaders });
   }
 
+  const guard = await assertAbuseGuard(req, 'create-marketplace-payment');
+  if (!guard.allowed) return rateLimitJsonResponse(guard, corsHeaders);
+
   try {
     const body = await req.json();
     const rawPhone = String(body.phone ?? '').trim();
@@ -87,6 +91,10 @@ Deno.serve(async (req: Request) => {
     }
 
     const phone = normalizePhone(rawPhone);
+
+    // Second compteur, par numéro : un attaquant qui change d'adresse reste compté.
+    const phoneGuard = await assertAbuseGuard(req, 'payment-phone', `tel:${phone}`);
+    if (!phoneGuard.allowed) return rateLimitJsonResponse(phoneGuard, corsHeaders);
     const reference = `MKT-${Math.random().toString(36).slice(2, 10).toUpperCase()}-${Date.now()}`;
 
     const collectRes = await fetchWithTimeout(

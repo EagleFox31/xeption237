@@ -19,6 +19,7 @@ import { isLikelyUuid, isValidPairCode } from "../_shared/lockPayEnroll.ts";
 import {
   APP_MAX_LEN,
   installSecretOk,
+  isBlockedIp,
   isRateLimited,
   isValidClaimSecret,
   MODEL_MAX_LEN,
@@ -197,6 +198,7 @@ async function handleAnnounceModelB(
   // IP premier saut, pour le plafond anti-spam uniquement — jamais journalisée.
   const fwd = req.headers.get("x-forwarded-for") ?? "";
   const announceIp = fwd.split(",")[0]?.trim().slice(0, 64) || null;
+  if (isBlockedIp(env("LOCK_PAY_BLOCKED_IPS"), announceIp)) return json({ error: "forbidden" }, 403);
 
   const now = Date.now();
   const nowIso = new Date(now).toISOString();

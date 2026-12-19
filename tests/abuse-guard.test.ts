@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertAbuseGuard } from '../supabase/functions/_shared/rateLimit';
 
 const req = (ip = '203.0.113.7') =>
-  new Request('https://example.test/fn', { method: 'POST', headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` } });
+  new Request('https://example.test/fn', { method: 'POST', headers: { 'x-forwarded-for': `${ip}, 10.0.0.1`, 'user-agent': 'curl/8', cookie: 'secret=1' },
+  });
 
 const stubEnv = (env: Record<string, string>) =>
   vi.stubGlobal('Deno', { env: { get: (k: string) => env[k] } });
@@ -21,7 +22,12 @@ describe('assertAbuseGuard', () => {
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://db.test/rest/v1/rpc/abuse_guard_check');
-    expect(JSON.parse(String(init.body))).toEqual({ p_scope: 'create-payment', p_identifier: '203.0.113.7' });
+    expect(JSON.parse(String(init.body))).toEqual({
+      p_scope: 'create-payment',
+      p_identifier: '203.0.113.7',
+      // Journal : ce que l'appelant montre, sans cookie ni jeton.
+      p_context: { 'user-agent': 'curl/8', 'x-forwarded-for': '203.0.113.7, 10.0.0.1' },
+    });
   });
 
   it('refuse quand le seuil est dépassé', async () => {

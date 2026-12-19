@@ -2,6 +2,7 @@
 const Deno = globalThis.Deno;
 
 import { resolveTier, TROC_TIER_PRICES, type TrocTier } from '../_shared/trocTiers.ts';
+import { assertAbuseGuard, rateLimitJsonResponse } from '../_shared/rateLimit.ts';
 
 export {};
 
@@ -53,6 +54,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+
+  const guard = await assertAbuseGuard(req, 'create-payment');
+  if (!guard.allowed) return rateLimitJsonResponse(guard, corsHeaders);
 
   try {
     const body = await req.json();

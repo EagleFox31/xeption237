@@ -145,6 +145,46 @@ export const assertAiRateLimit = async (
   return { allowed: true };
 };
 
+const ABUSE_GUARD_LIMITED_RETRY_SEC = 300;
+const ABUSE_GUARD_BLOCKED_RETRY_SEC = 3600;
+
+/**
+ * Gardien commun des portes publiques : limite par adresse et blocage
+ * automatique. Les seuils vivent en base (abuse_guard_policy). Échec ouvert :
+ * une panne du gardien ne doit jamais empêcher une vente.
+ */
+export const assertAbuseGuard = async (
+  req: Request,
+  scope: string,
+): Promise<AiRateLimitResult> => {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  if (!supabaseUrl || !serviceKey) return { allowed: true };
+
+  try {
+    const res = await fetch(`${supabaseUrl}/rest/v1/rpc/abuse_guard_check`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({ p_scope: scope, p_identifier: extractClientIp(req) }),
+    });
+    if (!res.ok) return { allowed: true };
+    const verdict = await res.json();
+    if (verdict === 'blocked') {
+      return { allowed: false, retryAfterSec: ABUSE_GUARD_BLOCKED_RETRY_SEC, reason: 'abuse_blocked' };
+    }
+    if (verdict === 'limited') {
+      return { allowed: false, retryAfterSec: ABUSE_GUARD_LIMITED_RETRY_SEC, reason: 'abuse_limited' };
+    }
+    return { allowed: true };
+  } catch {
+    return { allowed: true };
+  }
+};
+
 export const rateLimitJsonResponse = (
   result: Extract<AiRateLimitResult, { allowed: false }>,
   corsHeaders: Record<string, string>,

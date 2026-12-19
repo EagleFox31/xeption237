@@ -31,6 +31,7 @@ import {
   type ExistingEnrollRequest,
 } from "../_shared/lockPayEnrollmentRequest.ts";
 import { dispatchAnnounceToNotify } from "../_shared/lockPayNotifyDispatch.ts";
+import { assertAbuseGuard, rateLimitJsonResponse } from "../_shared/rateLimit.ts";
 
 const env = (name: string): string | undefined => globalThis.Deno?.env.get(name);
 
@@ -320,6 +321,9 @@ async function handleAnnounceModelB(
 globalThis.Deno?.serve(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  const guard = await assertAbuseGuard(req, "lockpay_announce");
+  if (!guard.allowed) return rateLimitJsonResponse(guard, corsHeaders);
 
   const supabaseUrl = env("SUPABASE_URL");
   const serviceRoleKey = env("SUPABASE_SERVICE_ROLE_KEY");

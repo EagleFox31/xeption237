@@ -177,6 +177,11 @@ async function handleAnnounceModelB(
   botToken: string | undefined,
   directionChatId: string | undefined,
 ): Promise<Response> {
+  // IP premier saut : liste de blocage (avant tout traitement) puis plafond anti-spam — jamais journalisée.
+  const fwd = req.headers.get("x-forwarded-for") ?? "";
+  const announceIp = fwd.split(",")[0]?.trim().slice(0, 64) || null;
+  if (isBlockedIp(env("LOCK_PAY_BLOCKED_IPS"), announceIp)) return json({ error: "forbidden" }, 403);
+
   const deviceId = String(body.deviceId ?? "").trim();
   if (!isLikelyUuid(deviceId)) return json({ error: "device_id_invalid" }, 400);
 
@@ -195,10 +200,6 @@ async function handleAnnounceModelB(
   const androidRelease = truncateOrNull(body.android, RELEASE_MAX_LEN);
   const appVersion = truncateOrNull(body.app, APP_MAX_LEN);
 
-  // IP premier saut, pour le plafond anti-spam uniquement — jamais journalisée.
-  const fwd = req.headers.get("x-forwarded-for") ?? "";
-  const announceIp = fwd.split(",")[0]?.trim().slice(0, 64) || null;
-  if (isBlockedIp(env("LOCK_PAY_BLOCKED_IPS"), announceIp)) return json({ error: "forbidden" }, 403);
 
   const now = Date.now();
   const nowIso = new Date(now).toISOString();

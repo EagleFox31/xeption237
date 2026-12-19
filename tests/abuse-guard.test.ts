@@ -30,6 +30,18 @@ describe('assertAbuseGuard', () => {
     });
   });
 
+  it('transmet le pays du visiteur, lu par le filtre pays de la base', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify('ok')));
+    vi.stubGlobal('fetch', fetchMock);
+    const r = req();
+    r.headers.set('cf-ipcountry', 'CM');
+
+    await assertAbuseGuard(r, 'lockpay_announce');
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).p_context['cf-ipcountry']).toBe('CM');
+  });
+
   it('refuse quand le seuil est dépassé', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify('limited'))));
     const r = await assertAbuseGuard(req(), 'create-payment');

@@ -18,8 +18,22 @@ CREATE TABLE IF NOT EXISTS public.abuse_guard_block (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS public.abuse_guard_event (
+  identifier text NOT NULL,
+  scope text NOT NULL,
+  window_start timestamptz NOT NULL,
+  verdict text NOT NULL,
+  attempts integer NOT NULL DEFAULT 1,
+  first_seen timestamptz NOT NULL DEFAULT now(),
+  last_seen timestamptz NOT NULL DEFAULT now(),
+  -- Ce que l'appelant a montré : navigateur, chaîne d'adresses, pays, site d'origine.
+  context jsonb NOT NULL DEFAULT '{}'::jsonb,
+  PRIMARY KEY (identifier, scope, window_start)
+);
+
 ALTER TABLE public.abuse_guard_policy ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.abuse_guard_block ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.abuse_guard_event ENABLE ROW LEVEL SECURITY;
 
 -- Seuils larges : plusieurs clients partagent souvent une même adresse
 -- (réseaux mobiles). Une ligne déjà présente n'est jamais écrasée.
@@ -31,9 +45,30 @@ INSERT INTO public.abuse_guard_policy (scope, window_minutes, max_hits, ban_hits
   ('orders', 60, 20, NULL, 60)
 ON CONFLICT (scope) DO NOTHING;
 
+-- Journal des essais refusés : une ligne par adresse, porte et heure, avec
+-- un compteur. Borné : un flot d'appels ne crée pas un flot de lignes.
+CREATE OR REPLACE FUNCTION public.abuse_guard_log(
+  p_identifier text, p_scope text, p_verdict text, p_context jsonb
+)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  INSERT INTO public.abuse_guard_event (identifier, scope, window_start, verdict, context)
+  VALUES (p_identifier, p_scope, date_trunc('hour', now()), p_verdict, coalesce(p_context, '{}'::jsonb))
+  ON CONFLICT (identifier, scope, window_start) DO UPDATE
+    SET attempts = public.abuse_guard_event.attempts + 1,
+        last_seen = now(),
+        verdict = EXCLUDED.verdict,
+        context = EXCLUDED.context;
+$$;
+
+REVOKE ALL ON FUNCTION public.abuse_guard_log(text, text, text, jsonb) FROM PUBLIC, anon, authenticated;
+
 -- Renvoie 'ok', 'limited' (seuil dépassé) ou 'blocked' (adresse bloquée,
 -- valable pour toutes les portes).
-CREATE OR REPLACE FUNCTION public.abuse_guard_check(p_scope text, p_identifier text)
+CREATE OR REPLACE FUNCTION public.abuse_guard_check(p_scope text, p_identifier text, p_context jsonb DEFAULT NULL)
 RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -53,6 +88,7 @@ BEGIN
     SELECT 1 FROM public.abuse_guard_block
     WHERE identifier = v_id AND blocked_until > now()
   ) THEN
+    PERFORM public.abuse_guard_log(v_id, p_scope, 'blocked', p_context);
     RETURN 'blocked';
   END IF;
 
@@ -75,10 +111,12 @@ BEGIN
     ON CONFLICT (identifier) DO UPDATE
       SET scope = EXCLUDED.scope,
           blocked_until = GREATEST(public.abuse_guard_block.blocked_until, EXCLUDED.blocked_until);
+    PERFORM public.abuse_guard_log(v_id, p_scope, 'blocked', p_context);
     RETURN 'blocked';
   END IF;
 
   IF v_count > v_policy.max_hits THEN
+    PERFORM public.abuse_guard_log(v_id, p_scope, 'limited', p_context);
     RETURN 'limited';
   END IF;
 
@@ -86,8 +124,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.abuse_guard_check(text, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.abuse_guard_check(text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.abuse_guard_check(text, text, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.abuse_guard_check(text, text, jsonb) TO service_role;
 
 -- Commandes du site : elles passent par un appel direct à la base, sans
 -- fonction edge. Le déclencheur ne contrôle que les visiteurs (session
@@ -112,8 +150,8 @@ BEGIN
 
   v_ip := btrim(split_part(coalesce(v_headers->>'x-forwarded-for', ''), ',', 1));
 
-  -- shortcut: l'exception annule l'incrément du compteur, donc ce chemin
-  -- limite mais ne bloque jamais (ban_hits NULL) ; passer par une fonction
+  -- shortcut: l'exception annule l'incrément du compteur et la ligne de
+  -- journal, donc ce chemin limite mais ne bloque ni ne journalise jamais ; passer par une fonction
   -- edge si un blocage automatique des commandes devient nécessaire.
   IF public.abuse_guard_check('orders', v_ip) <> 'ok' THEN
     RAISE EXCEPTION 'Trop de commandes depuis cette connexion. Réessaie dans quelques minutes.'

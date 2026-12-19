@@ -148,6 +148,19 @@ export const assertAiRateLimit = async (
 const ABUSE_GUARD_LIMITED_RETRY_SEC = 300;
 const ABUSE_GUARD_BLOCKED_RETRY_SEC = 3600;
 
+const ABUSE_GUARD_CONTEXT_HEADERS = ['user-agent', 'x-forwarded-for', 'cf-ipcountry', 'origin', 'referer'];
+const ABUSE_GUARD_CONTEXT_MAX_LEN = 300;
+
+// Ce que l'appelant montre de lui, gardé dans le journal des essais refusés.
+const abuseGuardContext = (req: Request): Record<string, string> => {
+  const context: Record<string, string> = {};
+  for (const name of ABUSE_GUARD_CONTEXT_HEADERS) {
+    const value = req.headers.get(name);
+    if (value) context[name] = value.slice(0, ABUSE_GUARD_CONTEXT_MAX_LEN);
+  }
+  return context;
+};
+
 /**
  * Gardien commun des portes publiques : limite par adresse et blocage
  * automatique. Les seuils vivent en base (abuse_guard_policy). Échec ouvert :
@@ -169,7 +182,11 @@ export const assertAbuseGuard = async (
         apikey: serviceKey,
         Authorization: `Bearer ${serviceKey}`,
       },
-      body: JSON.stringify({ p_scope: scope, p_identifier: extractClientIp(req) }),
+      body: JSON.stringify({
+        p_scope: scope,
+        p_identifier: extractClientIp(req),
+        p_context: abuseGuardContext(req),
+      }),
     });
     if (!res.ok) return { allowed: true };
     const verdict = await res.json();

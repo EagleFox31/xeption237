@@ -57,4 +57,39 @@ describe('assertAbuseGuard', () => {
     expect(await assertAbuseGuard(req(), 'create-payment')).toEqual({ allowed: true });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('compte sur un identifiant fourni (numéro de téléphone)', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify('limited')));
+    vi.stubGlobal('fetch', fetchMock);
+    const r = await assertAbuseGuard(req(), 'payment-phone', 'tel:237690000000');
+    expect(r).toMatchObject({ allowed: false, reason: 'abuse_limited' });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({ p_scope: 'payment-phone', p_identifier: 'tel:237690000000' });
+  });
+
+  it('prévient l’équipe une fois quand le blocage vient d’être posé', async () => {
+    stubEnv({ ...ENV, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_CHAT_ID: '42' });
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes('api.telegram.org') ? new Response('{}') : new Response(JSON.stringify('banned')));
+    vi.stubGlobal('fetch', fetchMock);
+    const r = await assertAbuseGuard(req(), 'create-payment');
+    expect(r).toMatchObject({ allowed: false, reason: 'abuse_blocked' });
+    const alert = fetchMock.mock.calls.find(([u]) => String(u).includes('api.telegram.org'));
+    const body = JSON.parse(String((alert as unknown as [string, RequestInit])[1].body));
+    expect(body.chat_id).toBe('42');
+    expect(body.text).toContain('203.0.113.7');
+  });
+
+  it('bloque quand même si l’alerte tombe en panne, et n’alerte pas pour un blocage déjà en place', async () => {
+    stubEnv({ ...ENV, TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_CHAT_ID: '42' });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('api.telegram.org')) throw new Error('telegram en panne');
+      return new Response(JSON.stringify('banned'));
+    }));
+    expect(await assertAbuseGuard(req(), 'create-payment')).toMatchObject({ allowed: false, reason: 'abuse_blocked' });
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify('blocked')));
+    vi.stubGlobal('fetch', fetchMock);
+    await assertAbuseGuard(req(), 'create-payment');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

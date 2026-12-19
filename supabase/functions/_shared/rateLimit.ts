@@ -166,13 +166,38 @@ const abuseGuardContext = (req: Request): Record<string, string> => {
  * automatique. Les seuils vivent en base (abuse_guard_policy). Échec ouvert :
  * une panne du gardien ne doit jamais empêcher une vente.
  */
+// Prévient l'équipe au moment où une adresse vient d'être bloquée. Ne lève jamais :
+// une alerte en panne ne doit pas casser la porte.
+const notifyAbuseBan = async (scope: string, identifier: string, context: Record<string, string>) => {
+  const token = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
+  const chatId = Deno.env.get('TELEGRAM_CHAT_ID') ?? '';
+  if (!token || !chatId) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        // Texte brut : rien à échapper, les valeurs viennent de l'attaquant.
+        text:
+          `Gardien : adresse bloquée\nPorte : ${scope}\nAdresse : ${identifier}\n` +
+          `Appareil : ${context['user-agent'] ?? 'inconnu'}`,
+      }),
+    });
+  } catch {
+    // alerte au mieux
+  }
+};
+
 export const assertAbuseGuard = async (
   req: Request,
   scope: string,
+  identifier: string = extractClientIp(req),
 ): Promise<AiRateLimitResult> => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   if (!supabaseUrl || !serviceKey) return { allowed: true };
+  const context = abuseGuardContext(req);
 
   try {
     const res = await fetch(`${supabaseUrl}/rest/v1/rpc/abuse_guard_check`, {
@@ -182,15 +207,12 @@ export const assertAbuseGuard = async (
         apikey: serviceKey,
         Authorization: `Bearer ${serviceKey}`,
       },
-      body: JSON.stringify({
-        p_scope: scope,
-        p_identifier: extractClientIp(req),
-        p_context: abuseGuardContext(req),
-      }),
+      body: JSON.stringify({ p_scope: scope, p_identifier: identifier, p_context: context }),
     });
     if (!res.ok) return { allowed: true };
     const verdict = await res.json();
-    if (verdict === 'blocked') {
+    if (verdict === 'banned') await notifyAbuseBan(scope, identifier, context);
+    if (verdict === 'blocked' || verdict === 'banned') {
       return { allowed: false, retryAfterSec: ABUSE_GUARD_BLOCKED_RETRY_SEC, reason: 'abuse_blocked' };
     }
     if (verdict === 'limited') {

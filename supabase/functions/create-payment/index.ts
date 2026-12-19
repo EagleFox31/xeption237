@@ -87,6 +87,10 @@ Deno.serve(async (req: Request) => {
     const tier = resolveTier(body.tier);
     const paymentAmount = resolveAmount(tier);
     const normalizedPhone = normalizePhone(str(phone));
+
+    // Second compteur, par numéro : un attaquant qui change d'adresse reste compté.
+    const phoneGuard = await assertAbuseGuard(req, 'payment-phone', `tel:${normalizedPhone}`);
+    if (!phoneGuard.allowed) return rateLimitJsonResponse(phoneGuard, corsHeaders);
     const customerName = str(body.customerName).trim() || null;
     const rawCustomerPhone = str(body.customerPhone).trim();
     const customerPhone = rawCustomerPhone ? normalizePhone(rawCustomerPhone) : null;

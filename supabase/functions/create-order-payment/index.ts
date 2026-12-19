@@ -59,6 +59,10 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Second compteur, par numéro : un attaquant qui change d'adresse reste compté.
+    const phoneGuard = await assertAbuseGuard(req, 'payment-phone', `tel:${normalizePhone(digits)}`);
+    if (!phoneGuard.allowed) return rateLimitJsonResponse(phoneGuard, corsHeaders);
+
     const rawToken = Deno.env.get('CAMPAY_API_TOKEN')?.trim() || '';
     const campayToken = rawToken.startsWith('Token ') ? rawToken : `Token ${rawToken}`;
     const campayBase = Deno.env.get('CAMPAY_BASE_URL') || 'https://campay.net/api';

@@ -8,13 +8,17 @@ CREATE TABLE IF NOT EXISTS public.abuse_guard_policy (
   max_hits integer NOT NULL CHECK (max_hits > 0),
   -- NULL = jamais de blocage automatique pour cette porte.
   ban_hits integer CHECK (ban_hits IS NULL OR ban_hits > max_hits),
-  ban_minutes integer NOT NULL DEFAULT 60 CHECK (ban_minutes > 0)
+  ban_minutes integer NOT NULL DEFAULT 60 CHECK (ban_minutes > 0),
+  -- Plafond de la durée doublée à chaque récidive (7 jours par défaut).
+  ban_max_minutes integer NOT NULL DEFAULT 10080 CHECK (ban_max_minutes > 0)
 );
 
 CREATE TABLE IF NOT EXISTS public.abuse_guard_block (
   identifier text PRIMARY KEY,
   scope text NOT NULL,
   blocked_until timestamptz NOT NULL,
+  -- Nombre de blocages déjà subis : chaque récidive double la durée.
+  strikes integer NOT NULL DEFAULT 1,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -42,7 +46,10 @@ INSERT INTO public.abuse_guard_policy (scope, window_minutes, max_hits, ban_hits
   ('create-payment', 10, 30, 120, 60),
   ('create-marketplace-payment', 10, 30, 120, 60),
   ('lockpay_announce', 60, 60, 300, 360),
-  ('orders', 60, 20, NULL, 60)
+  ('orders', 60, 20, NULL, 60),
+  -- Par numéro de téléphone, toutes portes de paiement confondues. Jamais de
+  -- blocage : sinon un attaquant ferait bloquer le numéro d'un vrai client.
+  ('payment-phone', 60, 10, NULL, 60)
 ON CONFLICT (scope) DO NOTHING;
 
 -- Journal des essais refusés : une ligne par adresse, porte et heure, avec
@@ -66,8 +73,9 @@ $$;
 
 REVOKE ALL ON FUNCTION public.abuse_guard_log(text, text, text, jsonb) FROM PUBLIC, anon, authenticated;
 
--- Renvoie 'ok', 'limited' (seuil dépassé) ou 'blocked' (adresse bloquée,
--- valable pour toutes les portes).
+-- Renvoie 'ok', 'limited' (seuil dépassé), 'blocked' (adresse bloquée,
+-- valable pour toutes les portes) ou 'banned' (blocage posé à l'instant :
+-- l'appelant prévient l'équipe une seule fois).
 CREATE OR REPLACE FUNCTION public.abuse_guard_check(p_scope text, p_identifier text, p_context jsonb DEFAULT NULL)
 RETURNS text
 LANGUAGE plpgsql
@@ -110,9 +118,12 @@ BEGIN
     VALUES (v_id, p_scope, now() + make_interval(mins => v_policy.ban_minutes))
     ON CONFLICT (identifier) DO UPDATE
       SET scope = EXCLUDED.scope,
-          blocked_until = GREATEST(public.abuse_guard_block.blocked_until, EXCLUDED.blocked_until);
-    PERFORM public.abuse_guard_log(v_id, p_scope, 'blocked', p_context);
-    RETURN 'blocked';
+          strikes = public.abuse_guard_block.strikes + 1,
+          blocked_until = now() + make_interval(mins => LEAST(
+            v_policy.ban_minutes * (2 ^ LEAST(public.abuse_guard_block.strikes, 16))::integer,
+            v_policy.ban_max_minutes));
+    PERFORM public.abuse_guard_log(v_id, p_scope, 'banned', p_context);
+    RETURN 'banned';
   END IF;
 
   IF v_count > v_policy.max_hits THEN
